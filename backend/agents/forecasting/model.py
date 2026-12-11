@@ -71,8 +71,15 @@ def evaluate_last_months(series: pd.Series, test_size: int = 12) -> dict[str, fl
 
 
 def _raw_monthly_series(group: pd.DataFrame) -> pd.Series:
-    ordered = group.sort_values("month")
-    series = ordered.groupby("month")["quantity_kg"].sum(min_count=1).asfreq("MS")
+    if group["month"].duplicated().any():
+        series = (
+            group.sort_values("month")
+            .groupby("month")["quantity_kg"]
+            .sum(min_count=1)
+            .asfreq("MS")
+        )
+    else:
+        series = group.set_index("month")["quantity_kg"].sort_index().asfreq("MS")
     first_valid = series.first_valid_index()
     return series.loc[first_valid:] if first_valid is not None else series
 
@@ -186,6 +193,53 @@ def create_evaluation_estimators(seed: int = 42) -> dict[str, object]:
             n_jobs=-1,
         ),
     }
+
+
+def fit_recursive_model(values: pd.Series, model: object) -> object:
+    """Fit a recursive lag model on the available monthly training values."""
+    train_values = pd.to_numeric(values, errors="coerce").astype(float).tolist()
+    features: list[list[float]] = []
+    targets: list[float] = []
+    for position in range(12, len(train_values)):
+        lag_1 = train_values[position - 1]
+        lag_12 = train_values[position - 12]
+        target = train_values[position]
+        if not np.isfinite([lag_1, lag_12, target]).all():
+            continue
+        features.append([lag_1, lag_12, position % 12, position])
+        targets.append(target)
+    if len(features) < 2:
+        raise ValueError("At least 14 usable monthly observations are required to train an ML model")
+    model.fit(np.asarray(features), np.asarray(targets))
+    return model
+
+
+def forecast_pretrained_model(
+    values: pd.Series,
+    model_name: str,
+    model: object,
+    horizon: int,
+) -> list[float]:
+    """Generate predictions without fitting or comparing models at request time."""
+    if horizon < 1 or horizon > 24:
+        raise ValueError("horizon must be between 1 and 24 months")
+    history = pd.to_numeric(values, errors="coerce").astype(float).tolist()
+    if not history or not np.isfinite(history).any():
+        raise ValueError("No usable monthly values are available for forecasting")
+    if model_name == "seasonal_naive":
+        if not isinstance(model, SeasonalNaiveForecaster):
+            raise TypeError("Persisted seasonal_naive model has an invalid type")
+        return model.predict(horizon)
+    if model_name not in {"random_forest", "xgboost"}:
+        raise ValueError(f"Unsupported persisted model: {model_name}")
+
+    predictions: list[float] = []
+    for step in range(horizon):
+        prediction = float(model.predict(_ml_features(history, len(history)))[0])
+        prediction = max(0.0, prediction)
+        predictions.append(prediction)
+        history.append(prediction)
+    return predictions
 
 
 def _metrics(actual: np.ndarray, predicted: list[float]) -> dict[str, float | None]:

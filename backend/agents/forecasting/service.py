@@ -8,7 +8,9 @@ from backend.agents.forecasting.model import (
     _raw_monthly_series,
     evaluate_last_months,
     evaluate_model_comparison,
+    forecast_pretrained_model,
     forecast_selected_group,
+    _prepare_monthly_series,
 )
 
 logger = logging.getLogger(__name__)
@@ -28,6 +30,23 @@ def _aggregate_source(data: pd.DataFrame, area_id: str) -> pd.DataFrame:
         .sort_values("month")
     )
     monthly["area_id"] = area_id
+    return monthly
+
+
+def prepare_borough_forecast_data(data: pd.DataFrame) -> pd.DataFrame:
+    """Pre-aggregate monthly borough/category series for low-latency serving."""
+    source = data.copy()
+    if "is_partial_aggregate" not in source:
+        source["is_partial_aggregate"] = False
+    monthly = (
+        source.groupby(["borough", "waste_type", "month"], as_index=False)
+        .agg(
+            quantity_kg=("quantity_kg", lambda values: values.sum(min_count=1)),
+            is_partial_aggregate=("is_partial_aggregate", "any"),
+        )
+        .sort_values(["borough", "waste_type", "month"])
+    )
+    monthly["area_id"] = monthly["borough"].astype(str)
     return monthly
 
 
@@ -51,6 +70,114 @@ def _latest_contiguous_segment(source: pd.DataFrame) -> pd.DataFrame:
 def _source_profile(source: pd.DataFrame) -> tuple[pd.Series, int, int]:
     series = _raw_monthly_series(source)
     return series, int(series.isna().sum()), _longest_missing_run(series)
+
+
+def resolve_borough(data: pd.DataFrame, area_id: str) -> tuple[str | None, str]:
+    """Resolve a district or borough input to its canonical borough name."""
+    if "borough" not in data:
+        return None, "unknown"
+    borough_match = data["borough"].astype(str).str.casefold() == area_id.strip().casefold()
+    if borough_match.any():
+        return str(data.loc[borough_match, "borough"].iloc[0]), "borough"
+    district_match = data["area_id"].astype(str) == area_id
+    if district_match.any():
+        return str(data.loc[district_match, "borough"].iloc[0]), "district"
+    return None, "unknown"
+
+
+def predict_with_pretrained_model(
+    data: pd.DataFrame,
+    area_id: str,
+    waste_type: str,
+    artifact: dict,
+    horizon_months: int = 3,
+    requested_level: str = "borough",
+) -> dict:
+    """Serve a pre-trained borough model without fitting or comparing models."""
+    borough, _ = resolve_borough(data, area_id)
+    if borough is None:
+        raise LookupError(f"Unknown forecast area: {area_id}")
+    group = data[
+        (data["borough"].astype(str) == borough)
+        & (data["waste_type"].astype(str) == waste_type)
+    ].copy()
+    if group.empty:
+        raise LookupError(f"No {waste_type} data for borough {borough}")
+
+    raw_series = _raw_monthly_series(group)
+    n_missing_months = int(raw_series.isna().sum())
+    series = _prepare_monthly_series(group)
+    if not series.notna().any():
+        raise ValueError(f"No observed {waste_type} data for borough {borough}")
+    model_name = str(artifact["metadata"]["model_used"])
+    predicted = forecast_pretrained_model(
+        series,
+        model_name,
+        artifact["model"],
+        horizon_months,
+    )
+    dates = pd.date_range(
+        series.index.max() + pd.offsets.MonthBegin(1),
+        periods=horizon_months,
+        freq="MS",
+    )
+    partial_column = group.get("is_partial_aggregate", pd.Series(False, index=group.index))
+    is_partial_aggregate = bool(partial_column.fillna(False).astype(bool).any())
+    data_quality = (
+        "fallback"
+        if requested_level == "district"
+        else "interpolated"
+        if n_missing_months > 0
+        else "ok"
+    )
+    comparison = artifact["metadata"]["model_comparison"]
+    selected_metrics = comparison["models"][model_name]
+    logger.info(
+        "forecast_pretrained_service_completed",
+        extra={
+            "borough": borough,
+            "waste_type": waste_type,
+            "model_used": model_name,
+            "data_quality": data_quality,
+            "n_missing_months": n_missing_months,
+        },
+    )
+    return {
+        "agent": "forecasting_generation",
+        "area_id": area_id,
+        "waste_type": waste_type,
+        "unit": "kg",
+        "frequency": "monthly",
+        "horizon_months": horizon_months,
+        "predictions": [
+            {"month": month.date().isoformat(), "predicted_kg": round(float(value), 2)}
+            for month, value in zip(dates, predicted, strict=True)
+        ],
+        "evaluation": {
+            "n_train": int(comparison["n_train"]),
+            "n_test": int(comparison["n_test"]),
+            "mae_kg": float(selected_metrics["mae_kg"]),
+            "wape": selected_metrics["wape"],
+        },
+        "model_comparison": comparison,
+        "selected_model": model_name,
+        "model": model_name,
+        "model_used": model_name,
+        "provenance": "public_nyc_dsny",
+        "data_quality": data_quality,
+        "n_missing_months": n_missing_months,
+        "schema_version": "1.0",
+        "forecast_level": "borough",
+        "forecast_area_id": borough,
+        "is_partial_aggregate": is_partial_aggregate,
+        "limitations": [
+            "Dataset concerns New York City, not Casablanca.",
+            "MGP combines metal, glass and plastic; it is not plastic-only.",
+            "Monthly collection tonnage is a proxy for generated waste, not a direct measurement of total generation.",
+            "The v1 endpoint returns borough-level pre-trained forecasts, including when a district ID is supplied.",
+            "Organic borough totals may contain partial source subcategories.",
+        ],
+    }
 
 
 def predict_waste(
