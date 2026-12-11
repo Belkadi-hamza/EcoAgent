@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.agents.routing.synthetic import generate_synthetic_request
+from backend.agents.routing.service import optimize_routes
 from backend.main import app
 
 
@@ -134,3 +135,13 @@ def test_schema_version_present(routing_client):
     result = response.json()
     assert result["schema_version"] == "1.1"
     assert all(route["schema_version"] == "1.1" for route in result["routes"])
+
+
+def test_pydantic_default_version(routing_client):
+    request = generate_synthetic_request()
+    response = optimize_routes(request)
+
+    assert response.schema_version == "1.1"
+    api_response = routing_client.post("/v1/routing/demo")
+    assert api_response.status_code == 200
+    assert api_response.json()["schema_version"] == "1.1"

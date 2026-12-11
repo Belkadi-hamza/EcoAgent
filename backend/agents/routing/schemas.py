@@ -107,7 +107,7 @@ class RouteResult(BaseModel):
     unassigned_points: list[str]
     is_synthetic: bool
     data_source: str
-    schema_version: str = "1.0"
+    schema_version: str = "1.1"
 
 
 class RoutingResponse(BaseModel):
@@ -131,7 +131,7 @@ class RoutingResponse(BaseModel):
         default=None,
         description="Optional explanation for unavailable vehicles, unassigned points, or timeout.",
     )
-    schema_version: str = "1.0"
+    schema_version: str = "1.1"
 
 
 RoutingResult = RoutingResponse

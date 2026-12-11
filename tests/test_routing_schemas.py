@@ -127,8 +127,8 @@ def test_routing_response_serializes_with_schema_version():
     )
 
     serialized = json.loads(response.model_dump_json())
-    assert serialized["schema_version"] == "1.0"
-    assert serialized["routes"][0]["schema_version"] == "1.0"
+    assert serialized["schema_version"] == "1.1"
+    assert serialized["routes"][0]["schema_version"] == "1.1"
     assert serialized["routes"][0]["steps"][0]["arrival_offset_min"] == 12.5
 
 

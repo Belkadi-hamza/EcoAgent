@@ -16,7 +16,6 @@ from backend.agents.routing.synthetic import generate_synthetic_request
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/routing", tags=["routing"])
 ROUTING_TIMEOUT_SECONDS = 35
-API_SCHEMA_VERSION = "1.1"
 
 
 def _request_id(request: Request) -> str:
@@ -34,15 +33,7 @@ async def _optimize(
             asyncio.to_thread(optimize_routes, payload),
             timeout=ROUTING_TIMEOUT_SECONDS,
         )
-        return result.model_copy(
-            update={
-                "schema_version": API_SCHEMA_VERSION,
-                "routes": [
-                    route.model_copy(update={"schema_version": API_SCHEMA_VERSION})
-                    for route in result.routes
-                ],
-            }
-        )
+        return result
     except asyncio.TimeoutError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
