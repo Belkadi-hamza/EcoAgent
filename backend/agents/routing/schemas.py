@@ -4,12 +4,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-CASABLANCA_SYNTHETIC_BBOX = {
-    "south": 33.4933420,
-    "north": 33.6409103,
-    "west": -7.7512380,
-    "east": -7.4574165,
-}
+from backend.agents.routing.geo import CASABLANCA_BBOX
+
+CASABLANCA_SYNTHETIC_BBOX = dict(
+    zip(("south", "west", "north", "east"), CASABLANCA_BBOX, strict=True)
+)
 
 
 class CollectionPoint(BaseModel):
@@ -57,9 +56,13 @@ class RoutingRequest(BaseModel):
     vehicles: list[Vehicle] = Field(min_length=1)
     objective: Literal["distance", "time", "cost"] = "distance"
     data_source: Literal["osrm", "openrouteservice", "synthetic"]
+    is_synthetic: bool = False
 
     @model_validator(mode="after")
     def validate_feasibility_and_synthetic_bounds(self) -> "RoutingRequest":
+        expected_synthetic = self.data_source == "synthetic"
+        object.__setattr__(self, "is_synthetic", expected_synthetic)
+
         available_capacity_kg = sum(
             vehicle.capacity_kg for vehicle in self.vehicles if vehicle.available
         )
@@ -79,8 +82,8 @@ class RoutingRequest(BaseModel):
             )
             for label, latitude, longitude in locations:
                 if not (
-                    CASABLANCA_SYNTHETIC_BBOX["south"] <= latitude <= CASABLANCA_SYNTHETIC_BBOX["north"]
-                    and CASABLANCA_SYNTHETIC_BBOX["west"] <= longitude <= CASABLANCA_SYNTHETIC_BBOX["east"]
+                    CASABLANCA_BBOX[0] <= latitude <= CASABLANCA_BBOX[2]
+                    and CASABLANCA_BBOX[1] <= longitude <= CASABLANCA_BBOX[3]
                 ):
                     raise ValueError(
                         f"Synthetic {label} coordinates must be inside the declared "

@@ -17,7 +17,10 @@
 - La bbox de validation correspond à la bounding box de la relation administrative Casablanca **OSM relation 4072985**, retournée par Nominatim : latitude `33.4933420–33.6409103`, longitude `-7.7512380–-7.4574165`.
 - Provenance : OpenStreetMap contributors, relation consultée via Nominatim le 2026-12-11. Les données OSM sont sous **Open Database License (ODbL) 1.0**; attribution à `© OpenStreetMap contributors` et respect de l’ODbL sont requis. Source/attribution : <https://www.openstreetmap.org/copyright> et <https://nominatim.openstreetmap.org/>.
 - Il s’agit du rectangle englobant administratif, pas du polygone exact, d’une limite opérationnelle, d’un réseau routier ou d’une liste de collectes. La validation synthétique ne garantit que l’appartenance au rectangle déclaré.
-- Générateur prévu, non implémenté ici : **50** points, grille régulière **5×10**, léger jitter déterministe `seed=42`, charges explicitement synthétiques, dépôt synthétique vers le centre de la grille. Les positions et charges ne seront jamais présentées comme observations réelles. Toute sortie portera `data_source="synthetic"` et `is_synthetic=true`.
+- Le générateur `backend/agents/routing/synthetic.py` produit par défaut **50** points sur une grille régulière **5×10**, avec jitter gaussien d’écart-type `0.001°` et seed `42`; toutes les coordonnées sont bornées à la bbox. Le dépôt synthétique est au centroïde bbox.
+- Les charges sont tirées uniformément dans `[50, 300]` kg. Les priorités utilisent une distribution contrôlée par la même seed : **10 % high, 70 % normal, 20 % low**. `numpy.random.default_rng(seed)` contrôle les variations du générateur.
+- La commande `python scripts/generate_routing_demo.py --n-points 50 --n-vehicles 3 --seed 42 --out data/synthetic/routing_demo.json` sérialise un `RoutingRequest` reproductible. Toutes les données restent déclarées synthétiques; elles ne décrivent pas des lieux ou charges observés. Le générateur ne calcule pas de distances et n’appelle pas le solveur.
+- Toute demande porte `data_source="synthetic"` et `is_synthetic=true`; les résultats futurs devront aussi porter `is_synthetic=true`.
 - Le squelette ne contient aucun point de production ni distance fabriquée. Les coordonnées fictives des tests sont isolées dans les fixtures de test.
 
 ## Algorithme cible

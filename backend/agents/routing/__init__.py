@@ -11,6 +11,7 @@ from backend.agents.routing.schemas import (
     Vehicle,
 )
 from backend.agents.routing.service import optimize_routes
+from backend.agents.routing.synthetic import generate_synthetic_request
 
 __all__ = [
     "optimize_routes",
@@ -22,4 +23,5 @@ __all__ = [
     "RouteResult",
     "RouteStep",
     "RoutingResponse",
+    "generate_synthetic_request",
 ]
