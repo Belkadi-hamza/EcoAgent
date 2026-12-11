@@ -114,7 +114,15 @@ Le solveur utilise les distances haversine à vol d'oiseau, **pas** des distance
 OSRM. Les durées sont estimées à vitesse constante de 30 km/h; trafic et voirie ne sont pas
 modélisés. La latence attendue est inférieure à 5 s pour 50 points sur un laptop standard.
 Les requêtes et réponses portent une provenance synthétique explicite. Voir
-[docs/ROUTING_DESIGN.md](docs/ROUTING_DESIGN.md) pour les limites et le contrat API.
+[docs/ROUTING_DESIGN.md](docs/ROUTING_DESIGN.md) pour les limites et le contrat API, et
+[docs/PHASE3_REPORT.md](docs/PHASE3_REPORT.md) pour le rapport de clôture de la Phase 3.
+
+Le script `scripts/bootstrap.sh` prépare uniquement les données et modèles de forecasting;
+il ne génère pas le fichier routing. Pour créer une demande locale de démonstration :
+
+```bash
+./.venv/bin/python scripts/generate_routing_demo.py --n-points 50 --n-vehicles 3 --seed 42
+```
 
 ## Tests
 

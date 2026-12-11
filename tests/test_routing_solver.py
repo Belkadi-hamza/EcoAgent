@@ -193,13 +193,39 @@ def test_determinism_same_seed():
     assert first_routes == second_routes
 
 
-def test_timeout_message_mentions_budget(monkeypatch):
+def test_timeout_returns_partial_with_budget_message():
+    request = generate_synthetic_request(
+        n_points=200,
+        n_vehicles=5,
+        capacity_kg_per_vehicle=10_000,
+    )
+    request = request.model_copy(
+        update={
+            "vehicles": [
+                vehicle.model_copy(update={"max_stops": 50})
+                for vehicle in request.vehicles
+            ]
+        }
+    )
+    assert sum(point.expected_kg for point in request.points) < sum(
+        vehicle.capacity_kg for vehicle in request.vehicles
+    )
+    assert len(request.points) <= sum(vehicle.max_stops for vehicle in request.vehicles)
+
+    response = optimize_routes(request, _time_limit_ms=1)
+
+    assert isinstance(response, RoutingResponse)
+    assert response.partial is True
+    assert response.message is not None
+    assert "budget" in response.message.lower()
+
+
+def test_timeout_module_limit_returns_budget_message(monkeypatch):
     import backend.agents.routing.service as routing_service
 
     monkeypatch.setattr(routing_service, "SOLVER_TIME_LIMIT_MS", 1)
     response = optimize_routes(generate_synthetic_request(n_points=30, n_vehicles=2))
 
-    assert isinstance(response, RoutingResponse)
     assert response.partial is True
     assert response.message is not None
     assert "budget" in response.message.lower()

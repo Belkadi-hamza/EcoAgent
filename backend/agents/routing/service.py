@@ -38,7 +38,11 @@ def get_solver_version() -> str:
     return str(ortools.__version__)
 
 
-def optimize_routes(request: RoutingRequest) -> RoutingResponse:
+def optimize_routes(
+    request: RoutingRequest,
+    *,
+    _time_limit_ms: int | None = None,
+) -> RoutingResponse:
     """Solve a synthetic Capacitated Vehicle Routing Problem (CVRP).
 
     OR-Tools ``RoutingModel`` starts with ``PATH_CHEAPEST_ARC`` and improves
@@ -63,8 +67,12 @@ def optimize_routes(request: RoutingRequest) -> RoutingResponse:
     Raises:
         ImportError: If OR-Tools is not installed.
         ValueError: If the request asks for unavailable geographic costs or an
-            objective that cannot be represented by the configured model.
+            objective that cannot be represented by the configured model, or
+            if the private solver time-limit override is not positive.
     """
+    if _time_limit_ms is not None and _time_limit_ms < 1:
+        raise ValueError("_time_limit_ms must be a positive integer.")
+
     if request.data_source != "synthetic":
         raise ValueError(
             "The v1 solver currently supports only data_source='synthetic'; "
@@ -233,12 +241,13 @@ def optimize_routes(request: RoutingRequest) -> RoutingResponse:
     search_parameters.local_search_metaheuristic = (
         routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
     )
-    search_parameters.time_limit.FromMilliseconds(SOLVER_TIME_LIMIT_MS)
+    solver_time_limit_ms = _time_limit_ms or SOLVER_TIME_LIMIT_MS
+    search_parameters.time_limit.FromMilliseconds(solver_time_limit_ms)
     search_parameters.sat_parameters.random_seed = SOLVER_SEED
     search_parameters.sat_parameters.num_search_workers = 1
 
     started_at = time.perf_counter()
-    early_stop_ms = min(SOLVER_TIME_LIMIT_MS, EARLY_STOP_TIME_LIMIT_MS)
+    early_stop_ms = min(solver_time_limit_ms, EARLY_STOP_TIME_LIMIT_MS)
 
     def stop_after_latency_budget() -> None:
         if (time.perf_counter() - started_at) * 1000 >= early_stop_ms:

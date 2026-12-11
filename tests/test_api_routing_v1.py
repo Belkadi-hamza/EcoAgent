@@ -52,6 +52,18 @@ def test_optimize_infeasible_partial(routing_client):
     assert "search budget" not in result["message"]
 
 
+def test_infeasible_returns_empty_routes(routing_client):
+    response = routing_client.post("/v1/routing/demo?n_points=500")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["routes"] == []
+    assert len(body["unassigned_points"]) == 500
+    assert body["total_distance_km"] == 0
+    assert body["partial"] is True
+    assert body["schema_version"] == "1.1"
+
+
 def test_optimize_rejects_unknown_strictness_field(routing_client):
     body = _request_body(n_points=100, n_vehicles=1)
     body["vehicles"][0]["capacity_kg"] = 500
