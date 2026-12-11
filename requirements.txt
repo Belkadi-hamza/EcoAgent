@@ -13,4 +13,5 @@ ortools==9.15.6755
 openai>=1.40,<2.0
 langgraph>=0.2,<2.0
 pytest>=8.0,<9.0
+pycocotools==2.0.7
 requests>=2.32,<3.0
