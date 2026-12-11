@@ -125,7 +125,7 @@ class RoutingResponse(BaseModel):
     )
     partial: bool = Field(
         default=False,
-        description="Whether the returned solution was cut short by the solver or latency budget.",
+        description="Whether a feasible assignment could not cover every requested collection point.",
     )
     message: str | None = Field(
         default=None,

@@ -101,6 +101,21 @@ La comparaison Seasonal Naive / Random Forest / XGBoost utilise des fenêtres te
 
 Le dataset porte sur les tonnages collectés à New York, pas sur les déchets générés à Casablanca. MGP regroupe métal, verre et plastique : ce n’est pas une mesure du plastique seul. Voir [docs/DATASET_AND_SCOPE.md](docs/DATASET_AND_SCOPE.md) pour le protocole et les limites méthodologiques.
 
+## Agent 2 — Routing
+
+L'API v1 expose le solveur CVRP et une démo de demande synthétique reproductible :
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1/routing/demo?n_points=50'
+curl http://127.0.0.1:8000/v1/routing/health
+```
+
+Le solveur utilise les distances haversine à vol d'oiseau, **pas** des distances de routes réelles
+OSRM. Les durées sont estimées à vitesse constante de 30 km/h; trafic et voirie ne sont pas
+modélisés. La latence attendue est inférieure à 5 s pour 50 points sur un laptop standard.
+Les requêtes et réponses portent une provenance synthétique explicite. Voir
+[docs/ROUTING_DESIGN.md](docs/ROUTING_DESIGN.md) pour les limites et le contrat API.
+
 ## Tests
 
 ```bash

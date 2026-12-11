@@ -23,6 +23,21 @@ ESTIMATED_URBAN_SPEED_KMH = 30.0
 KG_SCALE = 1000
 
 
+def get_solver_version() -> str:
+    """Import OR-Tools and return its installed version, or raise an actionable error."""
+    try:
+        import ortools
+        from ortools.constraint_solver import pywrapcp
+    except ImportError as exc:
+        raise ImportError(
+            "OR-Tools is required for route optimization. Install it with "
+            "`pip install -r requirements.txt` (Python 3.11 project environment)."
+        ) from exc
+    if not hasattr(pywrapcp, "RoutingModel"):
+        raise ImportError("The installed OR-Tools package does not provide RoutingModel.")
+    return str(ortools.__version__)
+
+
 def optimize_routes(request: RoutingRequest) -> RoutingResponse:
     """Solve a synthetic Capacitated Vehicle Routing Problem (CVRP).
 
@@ -180,7 +195,7 @@ def optimize_routes(request: RoutingRequest) -> RoutingResponse:
     routing.AddAtSolutionCallback(stop_after_latency_budget)
     solution = routing.SolveWithParameters(search_parameters)
     solve_time_ms = (time.perf_counter() - started_at) * 1000
-    partial = solution is None or solve_time_ms >= early_stop_ms
+    partial = solution is None
     if solution is None:
         result = RoutingResponse(
             routes=[],
@@ -260,6 +275,7 @@ def optimize_routes(request: RoutingRequest) -> RoutingResponse:
     unassigned_points = [
         point.id for point in request.points if point.id not in globally_assigned
     ]
+    partial = bool(unassigned_points)
     total_distance_km = total_distance_m / 1000
     result = RoutingResponse(
         routes=routes,

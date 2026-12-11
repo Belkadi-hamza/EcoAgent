@@ -5,10 +5,14 @@ from fastapi import FastAPI
 from backend.api.forecast import load_forecast_runtime
 from backend.api.forecast import router as forecast_router
 from backend.api.forecast import v1_router as forecast_v1_router
+from backend.api.routing import router as routing_router
+from backend.agents.routing.service import get_solver_version
 from backend.core.config import settings
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    get_solver_version()
     load_forecast_runtime(app)
     yield
     app.state.forecast_models = {}
@@ -19,6 +23,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title=settings.app_name, version="1.0.0", lifespan=lifespan)
 app.include_router(forecast_router)
 app.include_router(forecast_v1_router)
+app.include_router(routing_router)
 
 
 @app.get("/health", tags=["system"])

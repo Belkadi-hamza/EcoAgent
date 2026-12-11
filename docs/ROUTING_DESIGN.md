@@ -27,15 +27,21 @@
 
 - CVRP avec OR-Tools `RoutingModel`, stratégie initiale `FirstSolutionStrategy.PATH_CHEAPEST_ARC`, puis amélioration `GUIDED_LOCAL_SEARCH`.
 - Contraintes : capacité véhicule en kg, maximum d’arrêts par véhicule, disponibilité des véhicules et priorités low/normal/high (pondération/coût à définir et évaluer).
-- Le solveur v1 est implémenté dans `backend/agents/routing/service.py` avec OR-Tools `RoutingModel`, `PATH_CHEAPEST_ARC`, `GUIDED_LOCAL_SEARCH`, seed `42`, et dimensions de capacité (grammes entiers) et d’arrêts. La limite dure de recherche est 30 s; le budget de latence v1 arrête la recherche après 4 s et retourne la meilleure solution trouvée avec `partial=true`.
+- Le solveur v1 est implémenté dans `backend/agents/routing/service.py` avec OR-Tools `RoutingModel`, `PATH_CHEAPEST_ARC`, `GUIDED_LOCAL_SEARCH`, seed `42`, et dimensions de capacité (grammes entiers) et d’arrêts. La limite dure de recherche est 30 s; le budget de latence v1 arrête la recherche après 4 s et retourne la meilleure solution trouvée. `partial` indique qu'au moins un point reste sans affectation, pas que l'amélioration de la solution s'est arrêtée.
 - La matrice v1 est calculée par la formule haversine dans `backend/agents/routing/distances.py`, arrondie en mètres entiers. **Ce sont des distances à vol d’oiseau estimées, PAS des distances de routes OSRM ni des mesures routières réelles.** L’écart en milieu urbain peut être important; la précision de ±5 % n’est pas garantie.
 - Les coûts de durée sont calculés à partir de la distance haversine et d’une vitesse constante de 30 km/h : ils ne modélisent ni trafic ni temps de service. L’objectif `time` est équivalent à `distance` sous cette hypothèse; `cost` est rejeté tant que les coûts d’exploitation ne sont pas définis.
-- Les charges individuelles qui ne peuvent être affectées en raison des capacités ou limites d’arrêts sont retournées dans `RoutingResponse.unassigned_points`; `partial` et `message` expliquent les interruptions et cas sans véhicule.
+- Les charges individuelles qui ne peuvent être affectées en raison des capacités ou limites d’arrêts sont retournées dans `RoutingResponse.unassigned_points`; `partial` et `message` signalent la couverture incomplète ou l'absence de véhicule.
 - Les entrées `data_source` autres que `synthetic` sont rejetées par le solveur tant qu’une matrice OSRM/OpenRouteService n’est pas effectivement intégrée.
 
-## Contrat API prévu
+## Contrat API
 
-`POST /v1/routing/optimize`, en miroir de l’API Forecast v1. Le client fournit dépôt, points, véhicules, objectif et `data_source` obligatoire. La réponse contient les routes, les totaux avec unités, l’algorithme, le temps de résolution, la provenance, `is_synthetic` par route et `schema_version`.
+Les trois endpoints v1 sont :
+
+- `POST /v1/routing/optimize` : reçoit un `RoutingRequest` avec dépôt, points, véhicules, objectif et `data_source` obligatoire; retourne un `RoutingResponse` versionné `1.1`, avec routes, unités, provenance, points non assignés et indicateur `partial`.
+- `POST /v1/routing/demo?n_points=50&n_vehicles=3` : génère puis optimise une requête synthétique avec seed fixe `42`. Les limites `n_points` et `n_vehicles` doivent être positives.
+- `GET /v1/routing/health` : indique `ready`, la version OR-Tools détectée et l'identifiant du solveur `cvrp_guided_local_search`.
+
+La validation FastAPI retourne **422** pour un corps invalide ou un objectif/coût non pris en charge. **503** indique un solveur indisponible ou un timeout global de 35 s; le solveur peut s'arrêter à son budget de recherche et retourne alors sa meilleure solution. `partial=true` signifie que certains points n'ont pas été affectés. Le démarrage de l'application échoue si OR-Tools est absent. Le rate limiting est une amélioration future et n'est pas implémenté en v1.
 
 ## Limites connues
 
