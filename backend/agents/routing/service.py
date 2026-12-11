@@ -86,7 +86,7 @@ def optimize_routes(request: RoutingRequest) -> RoutingResponse:
             solve_time_ms=0.0,
             data_source=request.data_source,
             unassigned_points=all_point_ids,
-            partial=False,
+            partial=True,
             message="No vehicles are available; all collection points are unassigned.",
         )
         logger.info(
@@ -95,6 +95,58 @@ def optimize_routes(request: RoutingRequest) -> RoutingResponse:
                 "solve_time_ms": 0.0,
                 "n_routes": 0,
                 "n_unassigned": len(all_point_ids),
+                "objective_value": None,
+            },
+        )
+        return result
+
+    total_demand_kg = sum(point.expected_kg for point in request.points)
+    total_capacity_kg = sum(vehicle.capacity_kg for vehicle in available_vehicles)
+    total_max_stops = sum(vehicle.max_stops for vehicle in available_vehicles)
+    infeasibility_reasons: list[str] = []
+    if total_demand_kg > total_capacity_kg:
+        infeasibility_reasons.append(
+            f"total demand {total_demand_kg:.0f} kg exceeds available "
+            f"vehicle capacity {total_capacity_kg:.0f} kg"
+        )
+    if len(request.points) > total_max_stops:
+        infeasibility_reasons.append(
+            f"{len(request.points)} points exceed the combined vehicle stop limit "
+            f"of {total_max_stops}"
+        )
+    oversized_point_ids = [
+        point.id
+        for point in request.points
+        if all(point.expected_kg > vehicle.capacity_kg for vehicle in available_vehicles)
+    ]
+    if oversized_point_ids:
+        infeasibility_reasons.append(
+            f"{len(oversized_point_ids)} point(s) individually exceed every available "
+            "vehicle's capacity"
+        )
+
+    if infeasibility_reasons:
+        message = "Infeasible: " + "; ".join(infeasibility_reasons) + "."
+        result = RoutingResponse(
+            routes=[],
+            total_distance_km=0.0,
+            total_duration_min=0.0,
+            algorithm="OR-Tools RoutingModel (infeasibility pre-check)",
+            solve_time_ms=0.0,
+            data_source=request.data_source,
+            unassigned_points=all_point_ids,
+            partial=True,
+            message=message,
+        )
+        logger.info(
+            "routing_optimization_infeasible",
+            extra={
+                "solve_time_ms": 0.0,
+                "n_routes": 0,
+                "n_unassigned": len(all_point_ids),
+                "total_demand_kg": total_demand_kg,
+                "total_capacity_kg": total_capacity_kg,
+                "total_max_stops": total_max_stops,
                 "objective_value": None,
             },
         )
@@ -195,8 +247,17 @@ def optimize_routes(request: RoutingRequest) -> RoutingResponse:
     routing.AddAtSolutionCallback(stop_after_latency_budget)
     solution = routing.SolveWithParameters(search_parameters)
     solve_time_ms = (time.perf_counter() - started_at) * 1000
-    partial = solution is None
+    solve_status = routing.status()
+    status_enum = routing_enums_pb2.RoutingSearchStatus.Value
     if solution is None:
+        if solve_status == status_enum.ROUTING_FAIL_TIMEOUT:
+            message = "Solver search budget reached before a solution was found."
+        elif solve_status == status_enum.ROUTING_FAIL:
+            message = "Solver could not find a solution for the configured constraints."
+        elif solve_status == status_enum.ROUTING_INFEASIBLE:
+            message = "Routing constraints are infeasible for the requested points."
+        else:
+            message = f"Solver returned no solution (status={solve_status})."
         result = RoutingResponse(
             routes=[],
             total_distance_km=0.0,
@@ -206,7 +267,7 @@ def optimize_routes(request: RoutingRequest) -> RoutingResponse:
             data_source=request.data_source,
             unassigned_points=all_point_ids,
             partial=True,
-            message="No solution was found before the solver time limit.",
+            message=message,
         )
         logger.info(
             "routing_optimization_completed",
@@ -214,6 +275,7 @@ def optimize_routes(request: RoutingRequest) -> RoutingResponse:
                 "solve_time_ms": solve_time_ms,
                 "n_routes": 0,
                 "n_unassigned": len(all_point_ids),
+                "solver_status": solve_status,
                 "objective_value": None,
             },
         )
@@ -276,6 +338,26 @@ def optimize_routes(request: RoutingRequest) -> RoutingResponse:
         point.id for point in request.points if point.id not in globally_assigned
     ]
     partial = bool(unassigned_points)
+    if solve_status == status_enum.ROUTING_FAIL_TIMEOUT:
+        message = (
+            "Search budget reached; best solution returned"
+            + (
+                f" with {len(unassigned_points)} point(s) unassigned."
+                if unassigned_points
+                else "."
+            )
+        )
+    elif unassigned_points:
+        message = (
+            f"{len(unassigned_points)} point(s) unassigned due to vehicle "
+            "capacity or stop constraints."
+        )
+    elif solve_status == status_enum.ROUTING_FAIL:
+        message = "No feasible solution found."
+    elif solve_status == status_enum.ROUTING_INFEASIBLE:
+        message = "No feasible solution found: routing constraints are infeasible."
+    else:
+        message = None
     total_distance_km = total_distance_m / 1000
     result = RoutingResponse(
         routes=routes,
@@ -286,15 +368,7 @@ def optimize_routes(request: RoutingRequest) -> RoutingResponse:
         data_source=request.data_source,
         unassigned_points=unassigned_points,
         partial=partial,
-        message=(
-            "Solver search budget reached; returning the best solution found."
-            if partial
-            else (
-                f"{len(unassigned_points)} point(s) could not be assigned."
-                if unassigned_points
-                else None
-            )
-        ),
+        message=message,
     )
     logger.info(
         "routing_optimization_completed",
@@ -302,6 +376,7 @@ def optimize_routes(request: RoutingRequest) -> RoutingResponse:
             "solve_time_ms": solve_time_ms,
             "n_routes": len(routes),
             "n_unassigned": len(unassigned_points),
+            "solver_status": solve_status,
             "objective_value": solution.ObjectiveValue(),
         },
     )

@@ -110,6 +110,8 @@ def test_all_points_assigned_when_feasible():
     response = optimize_routes(generate_synthetic_request())
 
     assert response.unassigned_points == []
+    assert response.partial is False
+    assert response.message is None
     assert sum(len(route.steps) for route in response.routes) == 50
     assert 50 <= response.total_distance_km <= 150
 
@@ -123,7 +125,55 @@ def test_unassigned_when_infeasible():
     response = optimize_routes(request)
 
     assert len(response.unassigned_points) > 0
+    assert response.partial is True
     assert response.message is not None
+    assert response.message.startswith("Infeasible:")
+    assert "available vehicle capacity" in response.message
+    assert "search budget" not in response.message
+
+
+def test_infeasible_message_mentions_capacity():
+    request = _request(
+        _points(10, load_kg=100),
+        [Vehicle(id="vehicle-1", capacity_kg=500)],
+    )
+
+    response = optimize_routes(request)
+
+    assert response.partial is True
+    assert len(response.unassigned_points) == 10
+    assert response.message is not None
+    assert response.message.startswith("Infeasible:")
+    assert "total demand 1000 kg" in response.message
+    assert "vehicle capacity 500 kg" in response.message
+    assert "budget" not in response.message.lower()
+
+
+def test_large_infeasible_request_fails_fast_with_structural_reason(monkeypatch):
+    import backend.agents.routing.service as routing_service
+
+    request = generate_synthetic_request(n_points=500, n_vehicles=3)
+
+    def fail_if_solver_setup_is_reached(*args, **kwargs):
+        raise AssertionError("Infeasible request should fail before building the matrix")
+
+    monkeypatch.setattr(
+        routing_service,
+        "build_distance_matrix",
+        fail_if_solver_setup_is_reached,
+    )
+    response = optimize_routes(request)
+
+    assert response.routes == []
+    assert response.unassigned_points == [point.id for point in request.points]
+    assert response.partial is True
+    assert response.solve_time_ms == 0
+    assert response.message is not None
+    assert response.message.startswith("Infeasible:")
+    assert "total demand" in response.message
+    assert "available vehicle capacity" in response.message
+    assert "exceed the combined vehicle stop limit" in response.message
+    assert "search budget" not in response.message
 
 
 def test_determinism_same_seed():
@@ -143,7 +193,7 @@ def test_determinism_same_seed():
     assert first_routes == second_routes
 
 
-def test_timeout_returns_partial(monkeypatch):
+def test_timeout_message_mentions_budget(monkeypatch):
     import backend.agents.routing.service as routing_service
 
     monkeypatch.setattr(routing_service, "SOLVER_TIME_LIMIT_MS", 1)
@@ -152,6 +202,25 @@ def test_timeout_returns_partial(monkeypatch):
     assert isinstance(response, RoutingResponse)
     assert response.partial is True
     assert response.message is not None
+    assert "budget" in response.message.lower()
+
+
+def test_solver_success_with_unassigned_points_reports_vehicle_constraints():
+    request = _request(
+        _points(3, load_kg=6),
+        [
+            Vehicle(id="vehicle-1", capacity_kg=10),
+            Vehicle(id="vehicle-2", capacity_kg=10),
+        ],
+    )
+
+    response = optimize_routes(request)
+
+    assert response.unassigned_points
+    assert response.partial is True
+    assert response.message is not None
+    assert "unassigned due to vehicle capacity or stop constraints" in response.message
+    assert "budget" not in response.message.lower()
 
 
 def test_no_vehicles_returns_empty_routes_and_all_points_unassigned():

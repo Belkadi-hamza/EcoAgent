@@ -28,6 +28,14 @@ def test_generator_seed_changes_output():
     ]
 
 
+def test_generator_large_n_points():
+    request = generate_synthetic_request(n_points=500, seed=42)
+    coordinates = {(point.lat, point.lon) for point in request.points}
+
+    assert len(request.points) == 500
+    assert len(coordinates) == 500
+
+
 def test_all_points_in_bbox_for_100_runs():
     south, west, north, east = CASABLANCA_BBOX
 

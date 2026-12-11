@@ -40,24 +40,16 @@ def test_optimize_synthetic_50_points(routing_client):
 def test_optimize_infeasible_partial(routing_client):
     response = routing_client.post(
         "/v1/routing/optimize",
-        json=_request_body(n_points=100, n_vehicles=1)
-        | {
-            "vehicles": [
-                {
-                    "id": "synthetic-vehicle-01",
-                    "capacity_kg": 500,
-                    "max_stops": 20,
-                    "available": True,
-                }
-            ]
-        },
+        json=_request_body(n_points=500, n_vehicles=3),
     )
 
     assert response.status_code == 200
     result = response.json()
     assert result["partial"] is True
     assert result["unassigned_points"]
-    assert result["message"]
+    assert result["message"].startswith("Infeasible:")
+    assert "available vehicle capacity" in result["message"]
+    assert "search budget" not in result["message"]
 
 
 def test_optimize_rejects_unknown_strictness_field(routing_client):

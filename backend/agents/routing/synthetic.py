@@ -11,7 +11,6 @@ from backend.agents.routing.geo import CASABLANCA_BBOX
 from backend.agents.routing.schemas import CollectionPoint, Depot, RoutingRequest, Vehicle
 
 logger = logging.getLogger(__name__)
-GRID_ROWS = 5
 JITTER_STD_DEGREES = 0.001
 
 
@@ -30,8 +29,9 @@ def generate_synthetic_request(
     generated points are not real collection locations, the box is not an
     operational-service boundary, and no road distances are created here.
 
-    A regular 5-row grid (10 columns for the default 50 points) is perturbed by
-    Gaussian coordinate jitter with standard deviation 0.001 degrees. A
+    An approximately square grid sized for ``n_points`` is perturbed by
+    Gaussian coordinate jitter with standard deviation 0.001 degrees. The
+    default 50 points form a 5-by-10 grid. A
     ``numpy.random.default_rng(seed)`` controls grid jitter, expected loads
     sampled uniformly from 50–300 kg, and priorities sampled as 10% high,
     70% normal, and 20% low. Jitter is clipped to the declared bounding box.
@@ -59,7 +59,7 @@ def generate_synthetic_request(
 
     rng = np.random.default_rng(seed)
     south, west, north, east = CASABLANCA_BBOX
-    n_columns = math.ceil(n_points / GRID_ROWS)
+    n_columns = math.ceil(math.sqrt(n_points))
     n_rows = math.ceil(n_points / n_columns)
     latitude_centers = np.linspace(south, north, n_rows + 2, dtype=float)[1:-1]
     longitude_centers = np.linspace(west, east, n_columns + 2, dtype=float)[1:-1]
