@@ -31,6 +31,29 @@ uvicorn backend.main:app --reload
 - Health: http://127.0.0.1:8000/health
 - Swagger: http://127.0.0.1:8000/docs
 
+### Démarrage en 1 commande
+
+Préparer les données, comparer les modèles et persister les estimateurs sélectionnés :
+
+```bash
+./scripts/bootstrap.sh
+```
+
+The v1 endpoints are `POST /v1/forecast`, `GET /v1/forecast/models` and
+`GET /v1/forecast/health`. Models are loaded once at startup. The former
+`POST /agents/forecast` route remains temporarily available and returns a
+deprecation header. V1 returns `404` for missing models, `409` for models older
+than 90 days and `503` for unavailable runtime/inference timeouts (10 seconds).
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/forecast \
+  -H 'Content-Type: application/json' \
+  -H 'X-Request-ID: demo-forecast-001' \
+  -d '{"area_id":"Brooklyn","waste_type":"refuse","horizon":3}'
+curl http://127.0.0.1:8000/v1/forecast/models
+curl http://127.0.0.1:8000/v1/forecast/health
+```
+
 ## Agent 1 — Prévisionniste-Génération
 
 Télécharger et normaliser le dataset public NYC DSNY :
@@ -55,7 +78,24 @@ Lancer une prévision (remplacer la zone par une valeur réellement présente) :
 python scripts/run_forecast.py --area-id Manhattan_101 --waste-type refuse --horizon 3
 ```
 
-Le modèle actuel est une baseline Seasonal Naive, évaluée chronologiquement. Il ne s’agit pas encore d’un modèle final. Le dataset mesure les tonnages collectés à New York, et non les déchets générés à Casablanca. MGP regroupe métal, verre et plastique : ce n’est pas une mesure du plastique seul. Voir `docs/DATASET_AND_SCOPE.md`.
+Commande de démonstration borough-level :
+
+```bash
+python scripts/run_forecast.py --borough BROOKLYN --waste_type refuse
+```
+
+### Politique de lacunes
+
+- Les valeurs absentes ne sont jamais remplacées par zéro. En entraînement, seuls les trous d’au plus deux mois consécutifs sont interpolés vers l’avant; les valeurs du holdout restent intactes et n’influencent pas l’entraînement.
+- Un trou de plus de six mois consécutifs déclenche une cascade de repli : district → borough → NYC. Si l’agrégat a encore un long trou historique, seule sa dernière période continue est utilisée.
+- Chaque réponse expose `data_quality` (`ok`, `interpolated` ou `fallback`), `n_missing_months` et `forecast_level` pour distinguer une prévision de district d’un repli agrégé.
+- Les totaux organiques peuvent être partiels lorsque des sous-catégories DSNY manquent; `is_partial_aggregate` les signale et ils ne doivent pas être interprétés comme des totaux complets.
+
+### Comparaison et limites
+
+La comparaison Seasonal Naive / Random Forest / XGBoost utilise des fenêtres temporelles rolling-origin, seed 42 et des ensembles de 100 arbres. Exécuter `python scripts/compare_models.py` pour régénérer le tableau [model_comparison.csv](data/processed/model_comparison.csv). Sur le dataset courant, le WAPE médian des meilleurs modèles organiques est d’environ 30,5 % (plage 26,2–45,0 %), nettement supérieur aux autres catégories : les données organiques sont partielles et plus bruitées. Les 100 arbres fixent un compromis reproductible entre stabilité et temps d’exécution; ce n’est pas une garantie de performance hors échantillon.
+
+Le dataset porte sur les tonnages collectés à New York, pas sur les déchets générés à Casablanca. MGP regroupe métal, verre et plastique : ce n’est pas une mesure du plastique seul. Voir [docs/DATASET_AND_SCOPE.md](docs/DATASET_AND_SCOPE.md) pour le protocole et les limites méthodologiques.
 
 ## Tests
 
