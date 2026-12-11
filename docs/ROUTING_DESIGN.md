@@ -23,12 +23,15 @@
 - Toute demande porte `data_source="synthetic"` et `is_synthetic=true`; les résultats futurs devront aussi porter `is_synthetic=true`.
 - Le squelette ne contient aucun point de production ni distance fabriquée. Les coordonnées fictives des tests sont isolées dans les fixtures de test.
 
-## Algorithme cible
+## Implémentation du solveur
 
-- CVRP avec OR-Tools `RoutingModel` et stratégie initiale `FirstSolutionStrategy.PATH_CHEAPEST_ARC`.
+- CVRP avec OR-Tools `RoutingModel`, stratégie initiale `FirstSolutionStrategy.PATH_CHEAPEST_ARC`, puis amélioration `GUIDED_LOCAL_SEARCH`.
 - Contraintes : capacité véhicule en kg, maximum d’arrêts par véhicule, disponibilité des véhicules et priorités low/normal/high (pondération/coût à définir et évaluer).
-- La matrice doit être produite par une source déclarée : OSRM auto-hébergé ou OpenRouteService pour coûts routiers réels; matrice synthétique reproductible uniquement pour tests/démonstrations synthétiques. Ne jamais convertir des coordonnées en distance routière par supposition.
-- Timeout cible par défaut : 30 s. Les points non assignables seront explicitement retournés dans `unassigned_points`.
+- Le solveur v1 est implémenté dans `backend/agents/routing/service.py` avec OR-Tools `RoutingModel`, `PATH_CHEAPEST_ARC`, `GUIDED_LOCAL_SEARCH`, seed `42`, et dimensions de capacité (grammes entiers) et d’arrêts. La limite dure de recherche est 30 s; le budget de latence v1 arrête la recherche après 4 s et retourne la meilleure solution trouvée avec `partial=true`.
+- La matrice v1 est calculée par la formule haversine dans `backend/agents/routing/distances.py`, arrondie en mètres entiers. **Ce sont des distances à vol d’oiseau estimées, PAS des distances de routes OSRM ni des mesures routières réelles.** L’écart en milieu urbain peut être important; la précision de ±5 % n’est pas garantie.
+- Les coûts de durée sont calculés à partir de la distance haversine et d’une vitesse constante de 30 km/h : ils ne modélisent ni trafic ni temps de service. L’objectif `time` est équivalent à `distance` sous cette hypothèse; `cost` est rejeté tant que les coûts d’exploitation ne sont pas définis.
+- Les charges individuelles qui ne peuvent être affectées en raison des capacités ou limites d’arrêts sont retournées dans `RoutingResponse.unassigned_points`; `partial` et `message` expliquent les interruptions et cas sans véhicule.
+- Les entrées `data_source` autres que `synthetic` sont rejetées par le solveur tant qu’une matrice OSRM/OpenRouteService n’est pas effectivement intégrée.
 
 ## Contrat API prévu
 
@@ -38,15 +41,15 @@
 
 - Pas de fenêtres temporelles (`time windows`) en v1.
 - Pas de multi-dépôt en v1.
-- Pas d’intégration de matrice réelle ou de solveur à cette étape.
+- Pas d’intégration d’une matrice routière réelle; haversine ne représente pas des routes et aucune précision urbaine ≤5 % n’est promise.
+- Les priorités influencent les pénalités de points non affectés, mais ne sont pas des contraintes de délai.
 - Pas de coordonnées de bacs ou de dépôts Casablanca fournies par le dataset NYC DSNY.
 
 ## TODO d’implémentation réelle
 
 1. Obtenir et documenter les coordonnées opérationnelles réelles, ou utiliser le générateur synthétique distinct avec étiquetage explicite.
 2. Choisir et versionner la source de matrice (A recommandé pour une évaluation contrôlée; B pour prototype connecté) et définir son attribution/licence, coûts et gestion d’erreurs.
-3. Implémenter et tester les matrices asymétriques, unités, indisponibilités et cache.
-4. Ajouter OR-Tools `RoutingModel`, capacité, max stops, priorités et timeout 30 s.
-5. Formaliser et tester les points non assignés, incluant la comparaison demande/capacité.
-6. Exposer `POST /v1/routing/optimize`, validation, logs structurés, métriques de latence et tests API.
-7. Comparer les routes synthétiques et réelles sans mélanger leurs résultats ni leur provenance.
+3. Intégrer et tester une matrice de temps/distances routières réelles avec unités, indisponibilités et cache.
+4. Ajouter time windows, multi-depot et critères de coûts seulement avec des données opérationnelles définies.
+5. Exposer `POST /v1/routing/optimize`, validation, logs structurés, métriques de latence et tests API.
+6. Comparer les routes synthétiques et réelles sans mélanger leurs résultats ni leur provenance.

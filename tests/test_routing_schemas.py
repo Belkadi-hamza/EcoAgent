@@ -52,14 +52,15 @@ def test_routing_request_nominal_five_points_two_vehicles():
     assert request.points[0].priority == "normal"
 
 
-def test_routing_request_rejects_insufficient_capacity():
-    with pytest.raises(ValidationError, match="Infeasible routing request.*exceeds available vehicle capacity"):
-        RoutingRequest.model_validate({
-            "depot": _depot(),
-            "points": [_point("point-1", expected_kg=30)],
-            "vehicles": [{"id": "vehicle-1", "capacity_kg": 20}],
-            "data_source": "synthetic",
-        })
+def test_routing_request_accepts_insufficient_capacity_for_solver():
+    request = RoutingRequest.model_validate({
+        "depot": _depot(),
+        "points": [_point("point-1", expected_kg=30)],
+        "vehicles": [{"id": "vehicle-1", "capacity_kg": 20}],
+        "data_source": "synthetic",
+    })
+
+    assert request.points[0].expected_kg > request.vehicles[0].capacity_kg
 
 
 def test_coordinate_out_of_range_is_rejected():
@@ -131,7 +132,7 @@ def test_routing_response_serializes_with_schema_version():
     assert serialized["routes"][0]["steps"][0]["arrival_offset_min"] == 12.5
 
 
-def test_optimize_routes_is_an_explicit_stub():
+def test_optimize_routes_returns_a_valid_response():
     request = RoutingRequest.model_validate({
         "depot": _depot(),
         "points": [_point("point-1")],
@@ -139,15 +140,30 @@ def test_optimize_routes_is_an_explicit_stub():
         "data_source": "synthetic",
     })
 
-    with pytest.raises(NotImplementedError, match="ROUTING_DESIGN"):
-        optimize_routes(request)
+    response = optimize_routes(request)
+
+    assert isinstance(response, RoutingResponse)
+    assert response.data_source == "synthetic"
+    assert response.unassigned_points == []
 
 
-def test_available_false_vehicle_capacity_is_not_counted():
-    with pytest.raises(ValidationError, match="exceeds available vehicle capacity 0 kg"):
-        RoutingRequest.model_validate({
-            "depot": _depot(),
-            "points": [_point("point-1", expected_kg=1)],
-            "vehicles": [{"id": "vehicle-1", "capacity_kg": 20, "available": False}],
-            "data_source": "synthetic",
-        })
+def test_unavailable_vehicle_is_preserved_for_solver():
+    request = RoutingRequest.model_validate({
+        "depot": _depot(),
+        "points": [_point("point-1", expected_kg=1)],
+        "vehicles": [{"id": "vehicle-1", "capacity_kg": 20, "available": False}],
+        "data_source": "synthetic",
+    })
+
+    assert request.vehicles[0].available is False
+
+
+def test_no_vehicles_is_valid_for_solver():
+    request = RoutingRequest.model_validate({
+        "depot": _depot(),
+        "points": [_point("point-1")],
+        "vehicles": [],
+        "data_source": "synthetic",
+    })
+
+    assert request.vehicles == []

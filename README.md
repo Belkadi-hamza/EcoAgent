@@ -22,6 +22,10 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
+Le solveur de tournées utilise OR-Tools `9.10.4067`, qui nécessite un environnement compatible
+(notamment Python 3.11; Python 3.14 n’est pas la cible du projet). Utiliser
+`./.venv/bin/python` pour les scripts et tests du projet.
+
 ## API
 
 ```bash

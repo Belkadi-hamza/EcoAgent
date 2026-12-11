@@ -53,26 +53,17 @@ class RoutingRequest(BaseModel):
 
     depot: Depot
     points: list[CollectionPoint] = Field(min_length=1)
-    vehicles: list[Vehicle] = Field(min_length=1)
+    vehicles: list[Vehicle] = Field(
+        description="Vehicles available to the solver; an empty list leaves every point unassigned."
+    )
     objective: Literal["distance", "time", "cost"] = "distance"
     data_source: Literal["osrm", "openrouteservice", "synthetic"]
     is_synthetic: bool = False
 
     @model_validator(mode="after")
-    def validate_feasibility_and_synthetic_bounds(self) -> "RoutingRequest":
+    def validate_synthetic_bounds(self) -> "RoutingRequest":
         expected_synthetic = self.data_source == "synthetic"
         object.__setattr__(self, "is_synthetic", expected_synthetic)
-
-        available_capacity_kg = sum(
-            vehicle.capacity_kg for vehicle in self.vehicles if vehicle.available
-        )
-        required_load_kg = sum(point.expected_kg for point in self.points)
-        if required_load_kg > available_capacity_kg:
-            raise ValueError(
-                "Infeasible routing request: total expected load "
-                f"{required_load_kg:g} kg exceeds available vehicle capacity "
-                f"{available_capacity_kg:g} kg."
-            )
 
         if self.data_source == "synthetic":
             locations = [("depot", self.depot.lat, self.depot.lon)]
@@ -128,6 +119,18 @@ class RoutingResponse(BaseModel):
     algorithm: str
     solve_time_ms: float = Field(ge=0, description="Solver wall-clock time in milliseconds.")
     data_source: str
+    unassigned_points: list[str] = Field(
+        default_factory=list,
+        description="Collection point IDs omitted because no feasible assignment was found.",
+    )
+    partial: bool = Field(
+        default=False,
+        description="Whether the returned solution was cut short by the solver or latency budget.",
+    )
+    message: str | None = Field(
+        default=None,
+        description="Optional explanation for unavailable vehicles, unassigned points, or timeout.",
+    )
     schema_version: str = "1.0"
 
 
