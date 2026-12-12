@@ -9,7 +9,7 @@ class Settings(BaseSettings):
 
     llm_provider: str = "openai"
     openai_api_key: str | None = None
-    openai_model: str = "gpt-4.1-mini"
+    openai_model: str = "gpt-4o-mini"
 
     database_url: str | None = None
 
