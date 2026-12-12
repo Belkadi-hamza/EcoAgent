@@ -9,6 +9,7 @@ from backend.agents.classification import (
     ModelStatus,
     classify_image,
 )
+from backend.agents.classification import service as classification_service
 
 
 def _result(
@@ -81,11 +82,15 @@ def test_reject_invalid_category():
         _result([("unicorn", 0.9)])
 
 
-def test_classify_image_raises_not_implemented():
+def test_classify_image_fails_when_checkpoint_is_missing(tmp_path, monkeypatch):
     request = ClassificationRequest(image_base64=base64.b64encode(b"image").decode("ascii"))
+    missing_checkpoint = tmp_path / "missing.pt"
+    monkeypatch.setattr(classification_service, "MODEL_PATH", missing_checkpoint)
+    classification_service.clear_model_cache()
 
-    with pytest.raises(NotImplementedError, match="CLASSIFICATION_DESIGN"):
+    with pytest.raises(FileNotFoundError, match="Classification model not found"):
         classify_image(request)
+    classification_service.clear_model_cache()
 
 
 def test_schema_version_present():

@@ -45,6 +45,20 @@ transition. Utiliser `.venv311` pour tout le projet. Python 3.11 et OR-Tools
 `9.15.6755` sont la configuration supportée; `.venv311` est aussi sélectionné
 comme interpréteur VS Code.
 
+PyTorch et torchvision sont installés avec les wheels CPU-only officielles
+(environ 190 MB au total, sans les dépendances déjà installées), et non les
+wheels CUDA d’environ 2,5 GB :
+
+```bash
+./.venv311/bin/pip install torch==2.2.2 torchvision==0.17.2 \
+  --index-url https://download.pytorch.org/whl/cpu
+```
+
+Les mêmes versions CPU-only sont également déclarées dans `requirements.txt`.
+Avec NumPy 2 requis par OR-Tools, PyTorch 2.2.2 peut afficher un avertissement
+ABI à l'import; le pipeline de classification utilise une conversion PIL→tensor
+et n'appelle pas `Tensor.numpy()`.
+
 Après l'installation :
 
 ```bash
@@ -149,6 +163,32 @@ il ne génère pas le fichier routing. Pour créer une demande locale de démons
 ```bash
 ./.venv311/bin/python scripts/generate_routing_demo.py --n-points 50 --n-vehicles 3 --seed 42
 ```
+
+## Agent 3 — Classificateur-Tri
+
+Le classifieur utilise ResNet18 pré-entraîné ImageNet avec backbone gelé et
+sept classes TACO; `organic` est exclue car TACO ne contient que huit
+annotations `Food waste`. Pour télécharger, préparer les crops et entraîner le
+modèle CPU (validation pour l'arrêt anticipé, test indépendant pour le rapport) :
+
+```bash
+./.venv311/bin/python -m scripts.download_taco --use-zenodo-archive
+./.venv311/bin/python -m scripts.prepare_taco --seed 42 --min-area-px 1024
+./.venv311/bin/python -m scripts.train_classifier --epochs 5 --device cpu
+```
+
+Le téléchargement complet via Zenodo est d'environ 2,7 GB. Pour traiter
+uniquement des images déjà téléchargées, utiliser
+`./.venv311/bin/python -m scripts.prepare_taco --subset-available` avant
+l'entraînement; les rapports enregistrent les effectifs réels de ce sous-ensemble.
+
+Le checkpoint et les métriques réellement mesurées sont écrits sous
+`models/classification/` (ignoré par Git). L'API expose
+`POST /v1/classification/classify`, `GET /v1/classification/health` et
+`GET /v1/classification/info`. Les images et leurs licences doivent être
+revérifiées avant toute redistribution; les annotations TACO incluent des
+licences manquantes ou génériques. Voir
+[docs/CLASSIFICATION_DESIGN.md](docs/CLASSIFICATION_DESIGN.md).
 
 ## Tests
 
