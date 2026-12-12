@@ -19,7 +19,7 @@
 - Il s’agit du rectangle englobant administratif, pas du polygone exact, d’une limite opérationnelle, d’un réseau routier ou d’une liste de collectes. La validation synthétique ne garantit que l’appartenance au rectangle déclaré.
 - Le générateur `backend/agents/routing/synthetic.py` produit par défaut **50** points sur une grille régulière **5×10**, avec jitter gaussien d’écart-type `0.001°` et seed `42`; toutes les coordonnées sont bornées à la bbox. Le dépôt synthétique est au centroïde bbox.
 - Les charges sont tirées uniformément dans `[50, 300]` kg. Les priorités utilisent une distribution contrôlée par la même seed : **10 % high, 70 % normal, 20 % low**. `numpy.random.default_rng(seed)` contrôle les variations du générateur.
-- La commande `python scripts/generate_routing_demo.py --n-points 50 --n-vehicles 3 --seed 42 --out data/synthetic/routing_demo.json` sérialise un `RoutingRequest` reproductible. Toutes les données restent déclarées synthétiques; elles ne décrivent pas des lieux ou charges observés. Le générateur ne calcule pas de distances et n’appelle pas le solveur.
+- La commande `./.venv311/bin/python scripts/generate_routing_demo.py --n-points 50 --n-vehicles 3 --seed 42 --out data/synthetic/routing_demo.json` sérialise un `RoutingRequest` reproductible. Toutes les données restent déclarées synthétiques; elles ne décrivent pas des lieux ou charges observés. Le générateur ne calcule pas de distances et n’appelle pas le solveur.
 - Toute demande porte `data_source="synthetic"` et `is_synthetic=true`; les résultats futurs devront aussi porter `is_synthetic=true`.
 - Le squelette ne contient aucun point de production ni distance fabriquée. Les coordonnées fictives des tests sont isolées dans les fixtures de test.
 

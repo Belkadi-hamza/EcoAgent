@@ -12,19 +12,44 @@ Agent d’optimisation circulaire de la gestion des déchets urbains.
 - `tests/`: tests API et tests unitaires de prévision.
 - `docs/`: documentation des données et limites méthodologiques.
 
-## Installation (Kali Linux / Linux)
+## Python 3.11 required
 
+Installer Python 3.11 et ses outils de développement sous Kali/Debian :
 ```bash
-python3.11 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
+sudo apt update
+sudo apt install -y python3.11 python3.11-venv python3.11-dev
+python3.11 --version
+python3.11 -m venv .venv311
+source .venv311/bin/activate
+python --version
+pip install --upgrade pip wheel setuptools
 pip install -r requirements.txt
-cp .env.example .env
+pip check
+python -c "import sklearn, xgboost, ortools, fastapi, pycocotools, PIL; print('all OK')"
 ```
 
-Le solveur de tournées utilise OR-Tools `9.10.4067`, qui nécessite un environnement compatible
-(notamment Python 3.11; Python 3.14 n’est pas la cible du projet). Utiliser
-`./.venv/bin/python` pour les scripts et tests du projet.
+Si les paquets Python 3.11 ne sont pas disponibles dans les dépôts apt, installer
+pyenv selon sa documentation officielle, puis créer l'environnement :
+
+```bash
+pyenv install 3.11.17
+pyenv local 3.11.17
+python -m venv .venv311
+source .venv311/bin/activate
+pip install --upgrade pip wheel setuptools
+pip install -r requirements.txt
+```
+
+`.venv` (Python 3.14) est deprecated et sera supprimé après la période de
+transition. Utiliser `.venv311` pour tout le projet. Python 3.11 et OR-Tools
+`9.15.6755` sont la configuration supportée; `.venv311` est aussi sélectionné
+comme interpréteur VS Code.
+
+Après l'installation :
+
+```bash
+cp .env.example .env
+```
 
 ## API
 
@@ -117,17 +142,18 @@ Les requêtes et réponses portent une provenance synthétique explicite. Voir
 [docs/ROUTING_DESIGN.md](docs/ROUTING_DESIGN.md) pour les limites et le contrat API, et
 [docs/PHASE3_REPORT.md](docs/PHASE3_REPORT.md) pour le rapport de clôture de la Phase 3.
 
-Le script `scripts/bootstrap.sh` prépare uniquement les données et modèles de forecasting;
+Le script `scripts/bootstrap.sh` utilise explicitement `.venv311/bin/python` et
+prépare uniquement les données et modèles de forecasting;
 il ne génère pas le fichier routing. Pour créer une demande locale de démonstration :
 
 ```bash
-./.venv/bin/python scripts/generate_routing_demo.py --n-points 50 --n-vehicles 3 --seed 42
+./.venv311/bin/python scripts/generate_routing_demo.py --n-points 50 --n-vehicles 3 --seed 42
 ```
 
 ## Tests
 
 ```bash
-pytest -q
+./.venv311/bin/python -m pytest -q
 ```
 
 ## Docker

@@ -13,7 +13,10 @@ def test_real_refuse_forecast_smoke_for_each_borough():
 
     data_path = DATA_PATH
     if not data_path.exists():
-        pytest.skip("Run `python scripts/prepare_data.py` before the real-data smoke test")
+        pytest.skip(
+            "Run `./.venv311/bin/python scripts/prepare_data.py` "
+            "before the real-data smoke test"
+        )
 
     data = pd.read_csv(data_path, usecols=["borough", "area_id", "waste_type", "quantity_kg"])
     refuse = data[data["waste_type"] == "refuse"]

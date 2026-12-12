@@ -23,11 +23,11 @@ This is NYC collection data, not Casablanca data. Collected tonnage is only a pr
 
 ## Data pipeline
 
-1. `python scripts/prepare_data.py` downloads and normalizes source data.
-2. `python scripts/run_forecast.py --area-id Manhattan_101 --waste-type refuse --horizon 3` runs a forecast.
-   `python scripts/run_forecast.py --borough BROOKLYN --waste_type refuse` requests a borough-level forecast.
-3. `python scripts/compare_models.py` compares Seasonal Naive, Random Forest and XGBoost by borough/category.
-4. `pytest -q` runs unit tests.
+1. `./.venv311/bin/python scripts/prepare_data.py` downloads and normalizes source data.
+2. `./.venv311/bin/python scripts/run_forecast.py --area-id Manhattan_101 --waste-type refuse --horizon 3` runs a forecast.
+   `./.venv311/bin/python scripts/run_forecast.py --borough BROOKLYN --waste_type refuse` requests a borough-level forecast.
+3. `./.venv311/bin/python scripts/compare_models.py` compares Seasonal Naive, Random Forest and XGBoost by borough/category.
+4. `./.venv311/bin/python -m pytest -q` runs unit tests.
 
 Confirm actual area IDs from `data/processed/waste_monthly_long.csv`; the example may need adjustment to the exact district coding returned by the source.
 

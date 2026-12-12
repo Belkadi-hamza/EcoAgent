@@ -82,13 +82,13 @@ implémenté par le squelette.
 
 ## TACO preprocessing pipeline
 
-1. `python scripts/download_taco.py` télécharge le JSON COCO épinglé à la
+1. `./.venv311/bin/python scripts/download_taco.py` télécharge le JSON COCO épinglé à la
    révision Git `70479ad9adc3da971a8ae75ac97eb1026910eec7`, vérifie son SHA-256,
    puis télécharge les images aux URLs officielles contenues dans ce JSON.
    Chaque image téléchargée reçoit son propre SHA-256 dans
    `data/external/taco/download_manifest.json`. Les fichiers externes ne sont
    pas versionnés par Git.
-2. `python scripts/prepare_taco.py` charge les annotations via `pycocotools`,
+2. `./.venv311/bin/python scripts/prepare_taco.py` charge les annotations via `pycocotools`,
    mappe explicitement les 60 catégories TACO v1 vers les huit catégories
    EcoAgent et extrait les bounding boxes en JPEG sous `data/processed/taco_crops/`.
    Les crops dont la boîte rognée fait moins de 1 024 pixels sont écartés.
@@ -101,26 +101,22 @@ implémenté par le squelette.
    Les contraintes de groupes peuvent empêcher une égalité exacte.
 
 Pour afficher les sources et paramètres sans télécharger ni créer de dataset :
-`python scripts/prepare_taco.py --dry-run`. Ce mode n'est pas une validation
+`./.venv311/bin/python scripts/prepare_taco.py --dry-run`. Ce mode n'est pas une validation
 des fichiers distants et ne génère pas les manifestes.
 
 ### Installation des dépendances de preprocessing
 
-Le projet cible Python 3.11. Dans l'environnement disponible pour cette
-implémentation, `pycocotools==2.0.7` s'est installé sur Python 3.14, mais
-`Pillow==10.2.0` n'a pas pu être construit depuis sa source. Utiliser un
-environnement Python 3.11 isolé :
+Le projet cible Python 3.11. Un environnement `.venv311` a été validé avec
+`pycocotools==2.0.10`, `Pillow==10.2.0` et NumPy 2.0 ou supérieur. La
+version précédente `pycocotools==2.0.7` avait une incompatibilité ABI avec
+NumPy 2; elle a été remplacée afin de rester compatible avec OR-Tools, qui
+requiert NumPy `>=2.0.2`.
 
-```bash
-python3.11 -m venv .venv311
-.venv311/bin/python -m pip install -r requirements.txt
-.venv311/bin/python -m pytest tests/test_classification_data.py -v
-```
+Suivre les instructions d'installation de [README.md](../README.md), puis
+exécuter les scripts/tests via `.venv311/bin/python`.
 
 Le script `prepare_taco.py` dépend de Pillow et pycocotools pour le vrai
 traitement. Le mode `--dry-run` ne nécessite aucune de ces dépendances.
-Python 3.11 n'était pas disponible sur l'environnement de travail, donc
-l'installation combinée de ces versions sur Python 3.11 reste à valider.
 
 ## License audit
 

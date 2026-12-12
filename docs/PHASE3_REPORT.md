@@ -136,10 +136,10 @@ curl http://127.0.0.1:8000/v1/routing/health
 Commandes de validation :
 
 ```bash
-./.venv/bin/python -m pytest tests/test_routing_solver.py -v
-./.venv/bin/python -m pytest tests/test_routing_synthetic.py -v
-./.venv/bin/python -m pytest tests/test_api_routing_v1.py -v
-./.venv/bin/python -m pytest -q
+./.venv311/bin/python -m pytest tests/test_routing_solver.py -v
+./.venv311/bin/python -m pytest tests/test_routing_synthetic.py -v
+./.venv311/bin/python -m pytest tests/test_api_routing_v1.py -v
+./.venv311/bin/python -m pytest -q
 ```
 
 ## Démarrage et génération de démo
@@ -151,7 +151,7 @@ du fichier de démo routing.
 Pour générer ce fichier séparément :
 
 ```bash
-./.venv/bin/python scripts/generate_routing_demo.py \
+./.venv311/bin/python scripts/generate_routing_demo.py \
   --n-points 50 --n-vehicles 3 --seed 42 \
   --out data/synthetic/routing_demo.json
 ```
