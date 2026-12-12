@@ -11,7 +11,11 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from pydantic import ValidationError
 
 from backend.agents.classification.model import CLASS_NAMES, MODEL_VERSION
-from backend.agents.classification.schemas import ClassificationRequest, ClassificationResult
+from backend.agents.classification.schemas import (
+    ALL_WASTE_CATEGORIES,
+    ClassificationRequest,
+    ClassificationResult,
+)
 from backend.agents.classification.service import (
     MODEL_PATH,
     classify_image,
@@ -93,8 +97,15 @@ def classification_info() -> dict[str, object]:
     """Expose the deployed label set and configured provenance/review policy."""
     metadata = get_classifier_metadata(MODEL_PATH)
     nested_metadata = metadata.get("metadata", {}) if metadata else {}
+    trained_classes = list(nested_metadata.get("classes", CLASS_NAMES))
     return {
-        "classes": list(CLASS_NAMES),
+        "classes": trained_classes,
+        "trained_classes": trained_classes,
+        "missing_classes": [
+            category
+            for category in ALL_WASTE_CATEGORIES
+            if category not in trained_classes
+        ],
         "dataset_provenance": nested_metadata.get(
             "dataset_provenance", "taco_v1"
         ),

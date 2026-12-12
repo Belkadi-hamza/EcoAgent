@@ -90,15 +90,17 @@ def test_train_small_subset_beats_random_baseline(synthetic_splits):
             synthetic_splits["val"],
             epochs=2,
             batch_size=28,
-            lr=1e-2,
+            lr=1e-3,
             seed=42,
             crop_root=synthetic_splits["root"],
             model=WasteClassifier(),
+            num_workers=0,
         )
         result = evaluate(
             model,
             synthetic_splits["val"],
             crop_root=synthetic_splits["root"],
+            num_workers=0,
         )
     finally:
         torch.set_num_threads(previous_threads)
@@ -113,6 +115,7 @@ def test_evaluate_returns_seven_by_seven_confusion_matrix(synthetic_splits):
         WasteClassifier(weights=None),
         synthetic_splits["test"],
         crop_root=synthetic_splits["root"],
+        num_workers=0,
     )
 
     assert len(result.confusion_matrix) == 7
@@ -140,6 +143,28 @@ def test_save_load_roundtrip_preserves_predictions(tmp_path: Path):
     assert loaded_metadata["model_version"] == "test-version"
 
 
+def test_save_load_preserves_six_class_trashnet_contract(tmp_path: Path):
+    trashnet_classes = ("glass", "paper", "cardboard", "plastic", "metal", "trash")
+    model = WasteClassifier(
+        n_classes=len(trashnet_classes),
+        weights=None,
+        classes=trashnet_classes,
+    )
+    metadata = {
+        "val_accuracy": 0.6,
+        "test_accuracy": 0.55,
+        "model_version": "waste_efficientnet_b0_trashnet_v1",
+        "trained_at": "2026-12-12T00:00:00+00:00",
+    }
+
+    checkpoint_path = tmp_path / "trashnet.pt"
+    save_model(model, checkpoint_path, metadata)
+    loaded, _ = load_model(checkpoint_path)
+
+    assert loaded.classes == trashnet_classes
+    assert loaded.model_version == metadata["model_version"]
+
+
 def test_model_accepts_non_224_input_size():
     model = WasteClassifier(weights=None).eval()
 
@@ -156,11 +181,15 @@ def test_only_final_classifier_head_is_trainable():
     assert all(
         not parameter.requires_grad
         for name, parameter in model.named_parameters()
-        if not name.startswith("backbone.fc.")
+        if not name.startswith("backbone.classifier.1.")
     )
-    assert all(parameter.requires_grad for parameter in model.backbone.fc.parameters())
-    assert model.backbone.training is False
-    assert model.backbone.fc.training is True
+    assert all(
+        parameter.requires_grad
+        for parameter in model.backbone.classifier[1].parameters()
+    )
+    assert model.backbone.features.training is False
+    assert model.backbone.classifier[0].training is True
+    assert model.backbone.classifier[1].training is True
 
 
 def test_evaluate_top3_accuracy_is_at_least_top1(synthetic_splits):
@@ -168,6 +197,7 @@ def test_evaluate_top3_accuracy_is_at_least_top1(synthetic_splits):
         WasteClassifier(weights=None),
         synthetic_splits["test"],
         crop_root=synthetic_splits["root"],
+        num_workers=0,
     )
 
     assert result.accuracy_top3 >= result.accuracy_top1

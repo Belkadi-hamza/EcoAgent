@@ -23,7 +23,7 @@ from backend.main import app
 def classifier_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     previous_threads = torch.get_num_threads()
     torch.set_num_threads(1)
-    checkpoint_path = tmp_path / "waste_resnet18_v1.pt"
+    checkpoint_path = tmp_path / "waste_efficientnet_b0_v2.pt"
     save_model(
         WasteClassifier(weights=None),
         checkpoint_path,
@@ -65,6 +65,11 @@ def test_classify_valid_image(classifier_client: TestClient):
     assert 0 <= body["top_confidence"] <= 1
     assert len(body["predictions"]) == 3
     assert body["dataset_provenance"] == "taco_v1"
+    assert body["model_version"]
+    assert body["trained_classes"] == list(CLASS_NAMES)
+    assert body["missing_classes"] == ["organic"]
+    assert isinstance(body["needs_review"], bool)
+    assert isinstance(body["review_threshold"], float)
 
 
 def test_classify_needs_review(classifier_client: TestClient, monkeypatch: pytest.MonkeyPatch):
@@ -79,6 +84,8 @@ def test_classify_needs_review(classifier_client: TestClient, monkeypatch: pytes
         needs_review=True,
         review_threshold=0.7,
         model_version="test-classifier-v1",
+        trained_classes=list(CLASS_NAMES),
+        missing_classes=["organic"],
         dataset_provenance="taco_v1",
         is_synthetic=False,
     )
@@ -148,6 +155,8 @@ def test_info_endpoint(classifier_client: TestClient):
 
     assert response.status_code == 200
     assert response.json()["classes"] == list(CLASS_NAMES)
+    assert response.json()["trained_classes"] == list(CLASS_NAMES)
+    assert response.json()["missing_classes"] == ["organic"]
     assert response.json()["dataset_provenance"] == "taco_v1"
     assert response.json()["review_threshold"] == 0.7
 

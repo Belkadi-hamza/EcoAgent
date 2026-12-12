@@ -22,6 +22,7 @@ from backend.agents.classification.model import (
     load_model,
 )
 from backend.agents.classification.schemas import (
+    ALL_WASTE_CATEGORIES,
     ClassificationRequest,
     ClassificationResult,
 )
@@ -29,7 +30,12 @@ from backend.agents.classification.thresholds import REVIEW_THRESHOLD
 
 logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-MODEL_PATH = PROJECT_ROOT / "models" / "classification" / "waste_resnet18_v1.pt"
+MODEL_PATH = (
+    PROJECT_ROOT
+    / "models"
+    / "classification"
+    / "waste_efficientnet_b0_v2.pt"
+)
 
 _MODEL_LOCK = threading.Lock()
 _MODEL_CACHE: WasteClassifier | None = None
@@ -148,7 +154,7 @@ def classify_image(request: ClassificationRequest) -> ClassificationResult:
     """Run deterministic CPU inference and return calibrated-review metadata.
 
     Images are base64-decoded and fully decoded by Pillow before applying the
-    ImageNet ResNet18 evaluation transform (resize 256, center crop 224,
+    ImageNet EfficientNet-B0 evaluation transform (resize 256, center crop 224,
     ImageNet normalization). The model is loaded lazily at first use unless the
     FastAPI lifespan preloaded it. The top-three softmax scores are returned;
     predictions below the configured review threshold are routed for manual
@@ -188,6 +194,12 @@ def classify_image(request: ClassificationRequest) -> ClassificationResult:
         needs_review=top_confidence < REVIEW_THRESHOLD,
         review_threshold=REVIEW_THRESHOLD,
         model_version=str(metadata.get("model_version", MODEL_VERSION)),
+        trained_classes=list(model.classes),
+        missing_classes=[
+            category
+            for category in ALL_WASTE_CATEGORIES
+            if category not in model.classes
+        ],
         dataset_provenance=dataset_provenance,
         is_synthetic=bool(metadata.get("metadata", {}).get("is_synthetic", False)),
     )

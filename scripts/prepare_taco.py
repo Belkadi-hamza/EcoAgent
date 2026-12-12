@@ -117,6 +117,10 @@ def prepare_taco(
         seed=seed,
         output_dir=ROOT / "data" / "processed",
     )
+    (ROOT / "data" / "processed" / "taco_prepared_source_image_count.txt").write_text(
+        f"{download_result['n_images']}\n",
+        encoding="utf-8",
+    )
     summary = {
         "event": "taco_prepare_complete",
         "n_images_input": len(annotations.get("images", [])),

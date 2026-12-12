@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 from backend.agents.classification.manifest_schemas import (
     CropEntry,
@@ -154,6 +154,7 @@ def _build_manifest(
     entries: list[CropEntry],
     *,
     seed: int,
+    dataset_provenance: Literal["taco_v1", "trashnet_v1"] = "taco_v1",
     n_skipped_small: int = 0,
 ) -> CropManifest:
     counts = dict(sorted(Counter(entry.waste_category for entry in entries).items()))
@@ -161,6 +162,7 @@ def _build_manifest(
         entries=entries,
         n_total=len(entries),
         n_per_category=counts,
+        dataset_provenance=dataset_provenance,
         generated_at=datetime.now(timezone.utc),
         seed=seed,
         n_skipped_small=n_skipped_small,
@@ -291,6 +293,7 @@ def split_train_val_test(
     stratify_by: str = "waste_category",
     *,
     output_dir: Path | None = None,
+    output_prefix: str = "taco",
 ) -> SplitManifest:
     """Create deterministic category-aware splits grouped by source image.
 
@@ -300,6 +303,8 @@ def split_train_val_test(
     """
     if stratify_by != "waste_category":
         raise ValueError("stratify_by currently supports only 'waste_category'.")
+    if not output_prefix.isidentifier():
+        raise ValueError("output_prefix must be a simple identifier.")
     if len(ratios) != 3 or any(ratio <= 0 for ratio in ratios):
         raise ValueError("ratios must contain three positive values.")
     if not math.isclose(sum(ratios), 1.0, abs_tol=1e-8):
@@ -383,6 +388,7 @@ def split_train_val_test(
                 for entry in grouped_entries[image_id]
             ],
             seed=seed,
+            dataset_provenance=manifest.dataset_provenance,
         )
         for image_ids in assigned
     ]
@@ -395,7 +401,7 @@ def split_train_val_test(
     destination_dir = output_dir or (PROJECT_ROOT / "data" / "processed")
     destination_dir.mkdir(parents=True, exist_ok=True)
     for split_name in ("train", "val", "test"):
-        (destination_dir / f"taco_split_{split_name}.json").write_text(
+        (destination_dir / f"{output_prefix}_split_{split_name}.json").write_text(
             getattr(result, split_name).model_dump_json(indent=2),
             encoding="utf-8",
         )

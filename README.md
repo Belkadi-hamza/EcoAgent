@@ -50,14 +50,13 @@ PyTorch et torchvision sont installés avec les wheels CPU-only officielles
 wheels CUDA d’environ 2,5 GB :
 
 ```bash
-./.venv311/bin/pip install torch==2.2.2 torchvision==0.17.2 \
+./.venv311/bin/pip install torch==2.3.0 torchvision==0.18.0 \
   --index-url https://download.pytorch.org/whl/cpu
 ```
 
 Les mêmes versions CPU-only sont également déclarées dans `requirements.txt`.
-Avec NumPy 2 requis par OR-Tools, PyTorch 2.2.2 peut afficher un avertissement
-ABI à l'import; le pipeline de classification utilise une conversion PIL→tensor
-et n'appelle pas `Tensor.numpy()`.
+Les versions PyTorch 2.3/torchvision 0.18 évitent l'avertissement ABI NumPy 2
+observé avec la version précédente.
 
 Après l'installation :
 
@@ -166,7 +165,7 @@ il ne génère pas le fichier routing. Pour créer une demande locale de démons
 
 ## Agent 3 — Classificateur-Tri
 
-Le classifieur utilise ResNet18 pré-entraîné ImageNet avec backbone gelé et
+Le classifieur utilise EfficientNet-B0 pré-entraîné ImageNet avec backbone gelé et
 sept classes TACO; `organic` est exclue car TACO ne contient que huit
 annotations `Food waste`. Pour télécharger, préparer les crops et entraîner le
 modèle CPU (validation pour l'arrêt anticipé, test indépendant pour le rapport) :
@@ -174,7 +173,7 @@ modèle CPU (validation pour l'arrêt anticipé, test indépendant pour le rappo
 ```bash
 ./.venv311/bin/python -m scripts.download_taco --use-zenodo-archive
 ./.venv311/bin/python -m scripts.prepare_taco --seed 42 --min-area-px 1024
-./.venv311/bin/python -m scripts.train_classifier --epochs 5 --device cpu
+./.venv311/bin/python -m scripts.train_classifier --epochs 15 --device cpu --num-workers 4
 ```
 
 Le téléchargement complet via Zenodo est d'environ 2,7 GB. Pour traiter
@@ -189,6 +188,13 @@ Le checkpoint et les métriques réellement mesurées sont écrits sous
 revérifiées avant toute redistribution; les annotations TACO incluent des
 licences manquantes ou génériques. Voir
 [docs/CLASSIFICATION_DESIGN.md](docs/CLASSIFICATION_DESIGN.md).
+
+L'entraînement utilise RandAugment, MixUp, OneCycleLR et un arrêt anticipé.
+Si la validation TACO est sous 30 % (ou le téléchargement/prétraitement échoue),
+le script bascule automatiquement vers le fallback TrashNet. Le test set n'est
+jamais un critère de sélection; son résultat est rapporté après la décision.
+Le score TrashNet n'est pas garanti et les droits des images doivent être
+vérifiés individuellement.
 
 ## Tests
 

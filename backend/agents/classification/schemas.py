@@ -24,6 +24,16 @@ WasteCategory = Literal[
     "trash",
     "unknown",
 ]
+ALL_WASTE_CATEGORIES: tuple[WasteCategory, ...] = (
+    "glass",
+    "paper",
+    "cardboard",
+    "plastic",
+    "metal",
+    "organic",
+    "trash",
+    "unknown",
+)
 
 
 class ModelStatus(StrEnum):
@@ -80,6 +90,8 @@ class ClassificationResult(BaseModel):
     needs_review: bool
     review_threshold: float = Field(ge=0, le=1, default=REVIEW_THRESHOLD)
     model_version: str = Field(min_length=1)
+    trained_classes: list[WasteCategory]
+    missing_classes: list[WasteCategory]
     dataset_provenance: Literal["trashnet_v1", "taco_v1", "demo_subset"]
     is_synthetic: bool
     schema_version: str = "1.0"
@@ -101,6 +113,23 @@ class ClassificationResult(BaseModel):
 
     @model_validator(mode="after")
     def validate_prediction_consistency(self) -> ClassificationResult:
+        trained = set(self.trained_classes)
+        missing = set(self.missing_classes)
+        all_categories = set(ALL_WASTE_CATEGORIES)
+        if not trained or len(trained) != len(self.trained_classes):
+            raise ValueError(
+                "trained_classes must be non-empty and contain no duplicates."
+            )
+        if len(missing) != len(self.missing_classes) or trained & missing:
+            raise ValueError(
+                "missing_classes must be unique and disjoint from trained_classes."
+            )
+        if trained | missing != all_categories:
+            raise ValueError(
+                "trained_classes and missing_classes must cover the waste ontology."
+            )
+        if any(prediction.category not in trained for prediction in self.predictions):
+            raise ValueError("Predictions must use categories present in trained_classes.")
         if sum(prediction.confidence for prediction in self.predictions) > 1.01:
             raise ValueError("The sum of top prediction confidences must not exceed 1.01.")
         first_prediction = self.predictions[0]

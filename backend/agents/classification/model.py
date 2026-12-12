@@ -1,10 +1,10 @@
-"""CPU-compatible ResNet18 transfer-learning model and checkpoint utilities.
+"""CPU-compatible EfficientNet-B0 transfer-learning model and checkpoint utilities.
 
-The classifier uses the ImageNet-v1 ResNet18 weights and freezes the complete
-convolutional backbone, including its batch-normalization statistics. Only the
-replacement linear head is trainable. This project currently trains seven
-categories; ``organic`` remains in the external waste ontology but is excluded
-until TACO contains sufficient organic examples.
+The classifier uses ImageNet-v1 EfficientNet-B0 weights and freezes its
+convolutional feature extractor. Only the replacement linear head is trainable.
+This project currently trains seven categories; ``organic`` remains in the
+external waste ontology but is excluded until TACO provides enough examples.
+The optional TrashNet fallback uses its six dataset-native classes.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import torch
 from PIL import Image
 from torch import Tensor, nn
 from torchvision import transforms
-from torchvision.models import ResNet18_Weights, resnet18
+from torchvision.models import EfficientNet_B0_Weights, efficientnet_b0
 
 CLASS_NAMES: tuple[str, ...] = (
     "glass",
@@ -29,7 +29,7 @@ CLASS_NAMES: tuple[str, ...] = (
     "trash",
     "unknown",
 )
-MODEL_VERSION = "waste_resnet18_taco_v1"
+MODEL_VERSION = "waste_efficientnet_b0_taco_v2"
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 
@@ -47,13 +47,15 @@ class _PILToTensor:
 
 
 class WasteClassifier(nn.Module):
-    """ImageNet-pretrained ResNet18 with a frozen backbone and waste-class head."""
+    """ImageNet-pretrained EfficientNet-B0 with a frozen feature extractor."""
 
     def __init__(
         self,
         n_classes: int = len(CLASS_NAMES),
         *,
-        weights: ResNet18_Weights | None = ResNet18_Weights.IMAGENET1K_V1,
+        weights: EfficientNet_B0_Weights | None = (
+            EfficientNet_B0_Weights.IMAGENET1K_V1
+        ),
         classes: Sequence[str] = CLASS_NAMES,
     ) -> None:
         super().__init__()
@@ -65,19 +67,22 @@ class WasteClassifier(nn.Module):
             raise ValueError("Class names must be unique.")
 
         self.classes = tuple(classes)
-        self.backbone = resnet18(weights=weights)
-        in_features = self.backbone.fc.in_features
-        self.backbone.fc = nn.Linear(in_features, n_classes)
+        self.model_version = MODEL_VERSION
+        self.backbone = efficientnet_b0(weights=weights)
+        in_features = self.backbone.classifier[1].in_features
+        self.backbone.classifier[1] = nn.Linear(in_features, n_classes)
         for parameter in self.backbone.parameters():
             parameter.requires_grad = False
-        for parameter in self.backbone.fc.parameters():
+        for parameter in self.backbone.classifier[1].parameters():
             parameter.requires_grad = True
 
     def train(self, mode: bool = True) -> WasteClassifier:
         """Set the model mode while keeping pretrained backbone batch norms frozen."""
         super().train(mode)
-        self.backbone.eval()
-        self.backbone.fc.train(mode)
+        self.backbone.features.eval()
+        self.backbone.avgpool.eval()
+        self.backbone.classifier[0].train(mode)
+        self.backbone.classifier[1].train(mode)
         return self
 
     def forward(self, image_tensor: Tensor) -> Tensor:
@@ -93,6 +98,7 @@ def get_transforms(train: bool) -> transforms.Compose:
             [
                 transforms.RandomResizedCrop(224),
                 transforms.RandomHorizontalFlip(),
+                transforms.RandAugment(num_ops=2, magnitude=9),
                 transforms.ColorJitter(0.2),
             ]
         )
@@ -169,5 +175,6 @@ def load_model(path: Path) -> tuple[WasteClassifier, dict[str, Any]]:
         classes=classes,
     )
     model.load_state_dict(checkpoint["state_dict"], strict=True)
+    model.model_version = str(checkpoint["model_version"])
     model.eval()
     return model, checkpoint

@@ -20,6 +20,7 @@ TACO n'a que 8 annotations `Food waste`; le modèle entraîné exclut donc
 Sources :
 [TrashNet README](https://github.com/garythung/trashnet),
 [licence du dépôt TrashNet](https://github.com/garythung/trashnet/blob/master/LICENSE),
+[archive TrashNet resized](https://huggingface.co/datasets/garythung/trashnet),
 [publication TACO](https://arxiv.org/abs/2003.06975),
 [TACO v1.0 sur Zenodo](https://doi.org/10.5281/zenodo.3587843),
 [dépôt officiel TACO](https://github.com/pedropro/TACO),
@@ -27,33 +28,35 @@ Sources :
 
 ## Model target
 
-- Transfer learning : `ResNet18_Weights.IMAGENET1K_V1`; toutes les couches du
-  backbone restent gelées et seule la tête finale est optimisée.
+- Baseline v1 : `ResNet18_Weights.IMAGENET1K_V1`. Le classifieur actif v2
+  utilise `EfficientNet_B0_Weights.IMAGENET1K_V1`; dans les deux cas, le
+  backbone reste gelé et seule la tête finale est optimisée.
 - Préprocessing : augmentation train (`RandomResizedCrop(224)`, flip horizontal,
-  `ColorJitter(0.2)`); validation/test (`Resize(256)`, `CenterCrop(224)`),
+  `RandAugment(num_ops=2,magnitude=9)`, `ColorJitter(0.2)`) avec MixUp
+  (`alpha=0.2`) sur les batches; validation/test (`Resize(256)`, `CenterCrop(224)`),
   conversion RGB et normalisation ImageNet.
+- Optimisation v2 : AdamW et OneCycleLR; early stopping sur validation
+  (patience 3), quatre workers de chargement par défaut.
 - Classes entraînables : glass, paper, cardboard, plastic, metal, trash et
   unknown. `organic` reste dans l'ontologie API mais est exclue des splits
   d'apprentissage et d'évaluation, faute d'exemples suffisants.
-- L'exécution et les checkpoints sont CPU-only; la conversion PIL→tensor
-  évite les appels `Tensor.numpy()` incompatibles avec la combinaison actuelle
-  torch 2.2.2 / NumPy 2.x.
+- L'exécution et les checkpoints sont CPU-only; PyTorch 2.3.0/torchvision 0.18.0
+  sont utilisés avec NumPy 2.x.
 - Le seuil de review proposé est `0.70`, configurable par
   `ECOAGENT_REVIEW_THRESHOLD`. Il n'est pas calibré et ne constitue pas un
   seuil de performance.
-- Le squelette ne dépend pas de torch, torchvision ou PIL.
 
 ## Accuracy contract
 
 Les métriques ci-dessous sont celles mesurées sur le test set indépendant
 indiqué dans le rapport généré. Elles ne constituent pas une garantie de
-performance hors de ce sous-ensemble TACO.
+performance hors de la source de données ni du domaine représenté par ce test.
 
 Les partitions train, validation et test sont séparées par image source avant
 génération des crops afin d'éviter une fuite entre annotations d'une même photo.
 Le test set reste tenu à l'écart de l'entraînement et de la sélection du modèle.
 
-## Training results
+## Baseline training results — ResNet18 v1
 
 Sortie mesurée de `./.venv311/bin/python -m scripts.train_classifier --epochs 5 --device cpu` :
 
@@ -76,7 +79,7 @@ donc les sept classes retenues après exclusion de cette catégorie.
 | Validation | 283 | 22.61 % |
 | Test indépendant | 286 | 22.38 % |
 
-Hyperparamètres et modèle : ResNet18 ImageNet `IMAGENET1K_V1`, backbone gelé,
+Hyperparamètres et modèle du baseline : ResNet18 ImageNet `IMAGENET1K_V1`, backbone gelé,
 tête linéaire seule entraînée, CPU, 5 epochs, batch size 32, learning rate
 0.001, seed 42, seuil d'aire 1 024 px². `organic` est exclue; les sept classes
 sont évaluées dans l'ordre `glass`, `paper`, `cardboard`, `plastic`, `metal`,
@@ -118,6 +121,26 @@ sont produites localement dans
 [`evaluation_report.json`](../models/classification/evaluation_report.json);
 le checkpoint et les rapports sous `models/` sont ignorés par Git.
 
+## Phase 4quater fallback
+
+L'entraînement utilise RandAugment, MixUp (`alpha=0.2`), OneCycleLR et
+early stopping (patience 3), avec quatre workers CPU. Le script bascule
+automatiquement sur TrashNet si la validation TACO est sous 30 % ou si le
+téléchargement/préparation TACO échoue. Le choix du modèle ne dépend jamais du
+test set : celui-ci n'est évalué qu'après la décision prise à partir de la
+validation. Une mesure de test inférieure à 40 % est un signal de performance
+à documenter, pas un critère permettant de sélectionner un autre modèle après
+avoir consulté le test.
+
+TrashNet est un jeu de six classes en scènes contrôlées. La licence MIT du
+dépôt couvre le code, mais le dataset Hugging Face ne fournit pas de licence
+explicite par photo. Les fichiers restent locaux et les droits des images
+doivent être vérifiés avant publication ou redistribution. Le score TACO est
+conservé dans le rapport lors d'un fallback, afin de comparer les métriques
+sans confondre les jeux de test.
+`scripts/download_trashnet.py` vérifie le SHA-256 publié pour
+`dataset-resized.zip` avant extraction et conserve les splits source-image.
+
 ## Review workflow
 
 Si `top_confidence < review_threshold`, la sortie porte `needs_review=true` et
@@ -127,11 +150,12 @@ le compromis entre erreurs par classe et charge de revue.
 
 ## Contrat API
 
-`POST /v1/classification/classify` recevra un `ClassificationRequest` contenant
+`POST /v1/classification/classify` reçoit un `ClassificationRequest` contenant
 une image base64, un identifiant optionnel et un indice de source optionnel.
-La réponse `ClassificationResult` contiendra jusqu'à trois prédictions triées,
-la décision de revue, la version du modèle, la provenance du dataset et
-`schema_version="1.0"`. L'endpoint est implémenté dans
+La réponse `ClassificationResult` contient jusqu'à trois prédictions triées,
+la décision et le seuil de revue, la version du modèle, `trained_classes`,
+`missing_classes`, la provenance du dataset et `schema_version="1.0"`.
+L'endpoint est implémenté dans
 `backend/api/classification.py`. Les payloads invalides/corrompus retournent
 422; une inférence dépassant 5 secondes ou un checkpoint absent retourne 503.
 `/health` expose `ready` ou `unavailable`. Le lifespan précharge un checkpoint
@@ -141,15 +165,10 @@ plutôt que de rendre `/health` inaccessible.
 ## TODO restant
 
 1. Revoir les droits des images auprès des sources d'origine avant de
-   redistribuer des images/crops ou les publier dans un artefact.
-2. Examiner les erreurs de validation, améliorer l'équilibre et le mapping des
-   classes sans consulter de nouveau le test set.
-3. Vérifier les droits des images auprès des sources d'origine avant de
-   redistribuer les images/crops ou de publier les artefacts.
-4. Tester sur validation une augmentation plus adaptée, EfficientNet-B0 ou
-   davantage d'epochs avec early stopping; réserver une nouvelle partition de
-   test indépendante pour toute nouvelle affirmation de performance.
-5. Réévaluer les performances sur un autre domaine avant tout déploiement réel.
+   réutiliser, redistribuer des images/crops ou les publier dans un artefact.
+2. Examiner les erreurs de validation et le mapping sans réutiliser le test
+   set; toute nouvelle architecture exige un nouveau test indépendant.
+3. Réévaluer les performances sur un domaine externe avant tout déploiement réel.
 
 ## TACO preprocessing pipeline
 
@@ -193,9 +212,9 @@ exécuter les scripts/tests via `.venv311/bin/python`.
 
 Les dépendances CPU PyTorch et torchvision sont déclarées dans
 `requirements.txt`; les wheels officielles CPU sont d'environ 190 MB, contre
-environ 2,5 GB pour les wheels CUDA. Sous NumPy 2.x, PyTorch 2.2.2 affiche un
-avertissement d'ABI à l'import; les transformations n'appellent pas la
-conversion NumPy de torch et les tests couvrent le chemin PIL→tensor utilisé.
+environ 2,5 GB pour les wheels CUDA. Le couple PyTorch 2.3.0/torchvision 0.18.0
+est vérifié à l'import avec NumPy 2.x sans l'avertissement ABI observé sur
+PyTorch 2.2.2.
 
 ## License audit
 
@@ -226,3 +245,61 @@ stratification category-aware équilibre les comptes de crops par classe, mais
 les ratios restent des objectifs et non une garantie exacte, surtout si une
 image source porte plusieurs catégories ou si une classe est rare. Les trois
 manifests conservent la même seed pour reproduire l'affectation.
+
+## Résultats mesurés — Phase 4quater
+
+L'exécution complète TACO a utilisé 1 500 images sources et 4 196 crops.
+Après exclusion des 8 crops `organic`, les partitions ont compté 2 621 crops
+d'entraînement, 785 de validation et 782 de test. EfficientNet-B0 a arrêté
+l'entraînement à l'epoch 14 (meilleure validation à l'epoch 11).
+
+TACO n'a pas franchi le seuil de sélection fixé sur validation (30 %). Mesures
+du checkpoint, conservées à titre de comparaison :
+
+| Jeu | Validation top-1 / top-3 | Test top-1 / top-3 |
+|---|---:|---:|
+| TACO complet, 7 classes | 19,75 % / 40,76 % | 21,36 % / 47,06 % |
+
+Le repli TrashNet a utilisé les 2 527 images (1 732 train, 398 validation,
+397 test), avec six classes. Sortie exacte du script :
+
+> Honest accuracy: top1=80.60% top3=98.24% on independent TrashNet test set
+
+| Classe | Support test | Precision | Recall | F1 |
+|---|---:|---:|---:|---:|
+| glass | 77 | 0.807 | 0.922 | 0.861 |
+| paper | 88 | 0.908 | 0.670 | 0.771 |
+| cardboard | 67 | 0.951 | 0.866 | 0.906 |
+| plastic | 77 | 0.921 | 0.753 | 0.829 |
+| metal | 67 | 0.885 | 0.806 | 0.844 |
+| trash | 21 | 0.339 | 0.952 | 0.500 |
+
+Matrice de confusion du test TrashNet (lignes = réel, colonnes = prédit;
+ordre : `glass`, `paper`, `cardboard`, `plastic`, `metal`, `trash`) :
+
+| Réel \ Prédit | glass | paper | cardboard | plastic | metal | trash |
+|---|---:|---:|---:|---:|---:|---:|
+| glass | 71 | 0 | 0 | 4 | 2 | 0 |
+| paper | 1 | 59 | 3 | 0 | 1 | 24 |
+| cardboard | 0 | 6 | 58 | 0 | 0 | 3 |
+| plastic | 9 | 0 | 0 | 58 | 3 | 7 |
+| metal | 7 | 0 | 0 | 1 | 54 | 5 |
+| trash | 0 | 0 | 0 | 0 | 1 | 20 |
+
+![Matrice de confusion du test TrashNet](../models/classification/trashnet_test_confusion_matrix.png)
+
+Les partitions TrashNet sont séparées par image source; le test a été évalué
+après sélection du checkpoint sur validation. La validation TACO (19,75 %)
+suffisait à déclencher le repli sous le seuil de 30 %; son score test n'a pas
+influé sur la sélection. Le script applique maintenant le repli avant de lire
+le test si la validation échoue. Les rapports complets
+sont générés localement dans
+[`evaluation_report.json`](../models/classification/evaluation_report.json)
+et [`taco_evaluation_report.json`](../models/classification/taco_evaluation_report.json);
+les matrices et checkpoints sous `models/` ne sont pas suivis par Git.
+
+Le score TrashNet est mesuré sur des images contrôlées et n'est pas une
+estimation de performance en rue. La classe `trash` n'a que 21 exemples de
+test et son F1 est 0,500; les droits par photo restent incertains. Ce résultat
+ne rend pas le classifieur prêt pour la production et ne doit pas être
+transposé aux déchets urbains réels sans validation externe.

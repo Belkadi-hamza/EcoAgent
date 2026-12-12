@@ -1,4 +1,4 @@
-"""Reproducible CPU-only training and independent evaluation for TACO crops."""
+"""Reproducible CPU-only EfficientNet training and held-out evaluation."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from torch import Tensor, nn
 from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 
 from backend.agents.classification.manifest_schemas import CropManifest
+from backend.agents.classification.schemas import ALL_WASTE_CATEGORIES
 from backend.agents.classification.model import (
     CLASS_NAMES,
     MODEL_VERSION,
@@ -30,6 +31,8 @@ from backend.agents.classification.model import (
 logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CROP_ROOT = PROJECT_ROOT / "data" / "processed" / "taco_crops"
+DEFAULT_NUM_WORKERS = 4
+MIXUP_ALPHA = 0.2
 
 
 class EvaluationResult(BaseModel):
@@ -180,25 +183,30 @@ def train_model(
     crop_root: Path = DEFAULT_CROP_ROOT,
     model: WasteClassifier | None = None,
     patience: int = 3,
+    num_workers: int = DEFAULT_NUM_WORKERS,
 ) -> tuple[WasteClassifier, list[dict[str, float]]]:
-    """Train only the frozen-backbone ResNet18 head and early-stop on validation.
+    """Train only the frozen EfficientNet-B0 head and early-stop on validation.
 
     The independent test manifest is intentionally not accepted by this API.
     Weighted sampling and weighted cross entropy are enabled only when the
-    training-class max/min frequency exceeds 2:1. Backbone batch-normalization
-    statistics stay frozen along with its gradient parameters.
+    training-class max/min frequency exceeds 2:1. RandAugment is applied to
+    each training image and MixUp(alpha=0.2) is applied to each training batch.
+    The frozen feature extractor is not subject to training-mode statistics.
     """
     selected_device = _validate_cpu_device(device)
-    if epochs < 1 or batch_size < 1 or lr <= 0 or patience < 1:
-        raise ValueError("epochs, batch_size, lr, and patience must be positive.")
+    if epochs < 1 or batch_size < 1 or lr <= 0 or patience < 1 or num_workers < 0:
+        raise ValueError(
+            "epochs, batch_size, lr, and patience must be positive; "
+            "num_workers cannot be negative."
+        )
     _set_seed(seed)
 
     classifier = model or WasteClassifier()
     classes = tuple(classifier.classes)
-    if classes != CLASS_NAMES:
-        raise ValueError(
-            "The classifier classes must match the configured seven-class order."
-        )
+    if len(classes) < 2 or any(
+        category not in ALL_WASTE_CATEGORIES for category in classes
+    ):
+        raise ValueError("The classifier classes must be waste ontology categories.")
     classifier.to(selected_device)
 
     train_data = _make_dataset(
@@ -257,14 +265,16 @@ def train_model(
         batch_size=batch_size,
         shuffle=sampler is None,
         sampler=sampler,
-        num_workers=0,
+        num_workers=num_workers,
+        persistent_workers=num_workers > 0,
         generator=torch.Generator().manual_seed(seed),
     )
     val_loader: DataLoader[tuple[Tensor, Tensor]] = DataLoader(
         val_data,
         batch_size=batch_size,
         shuffle=False,
-        num_workers=0,
+        num_workers=num_workers,
+        persistent_workers=num_workers > 0,
     )
 
     class_weights = None
@@ -280,12 +290,14 @@ def train_model(
         )
     criterion = nn.CrossEntropyLoss(weight=class_weights)
     optimizer = torch.optim.AdamW(
-        classifier.backbone.fc.parameters(),
+        classifier.backbone.classifier[1].parameters(),
         lr=lr,
     )
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+    scheduler = torch.optim.lr_scheduler.OneCycleLR(
         optimizer,
-        T_max=epochs,
+        max_lr=lr,
+        epochs=epochs,
+        steps_per_epoch=len(train_loader),
     )
 
     history: list[dict[str, float]] = []
@@ -296,18 +308,37 @@ def train_model(
         started = time.perf_counter()
         classifier.train()
         train_loss_sum = 0.0
-        train_correct = 0
+        train_correct = 0.0
         train_total = 0
         for images, labels in train_loader:
             images = images.to(selected_device)
             labels = labels.to(selected_device)
+            mix_lambda = float(np.random.beta(MIXUP_ALPHA, MIXUP_ALPHA))
+            mixed_indices = torch.randperm(
+                images.size(0), device=selected_device
+            )
+            mixed_images = (
+                mix_lambda * images
+                + (1.0 - mix_lambda) * images[mixed_indices]
+            )
             optimizer.zero_grad(set_to_none=True)
-            logits = classifier(images)
-            loss = criterion(logits, labels)
+            logits = classifier(mixed_images)
+            loss = (
+                mix_lambda * criterion(logits, labels)
+                + (1.0 - mix_lambda)
+                * criterion(logits, labels[mixed_indices])
+            )
             loss.backward()
             optimizer.step()
+            scheduler.step()
             train_loss_sum += float(loss.item()) * labels.size(0)
-            train_correct += int((logits.argmax(dim=1) == labels).sum().item())
+            batch_predictions = logits.argmax(dim=1)
+            train_correct += mix_lambda * float(
+                (batch_predictions == labels).sum().item()
+            )
+            train_correct += (1.0 - mix_lambda) * float(
+                (batch_predictions == labels[mixed_indices]).sum().item()
+            )
             train_total += labels.size(0)
 
         if train_total == 0:
@@ -347,7 +378,6 @@ def train_model(
             epochs_without_improvement = 0
         else:
             epochs_without_improvement += 1
-        scheduler.step()
         if epochs_without_improvement >= patience:
             logger.info(
                 json.dumps(
@@ -377,6 +407,7 @@ def evaluate(
     crop_root: Path = DEFAULT_CROP_ROOT,
     output_dir: Path | None = None,
     split_name: str = "evaluation",
+    num_workers: int = DEFAULT_NUM_WORKERS,
 ) -> EvaluationResult:
     """Measure top-1/top-3, confusion, and per-class metrics on one named split."""
     selected_device = _validate_cpu_device(device)
@@ -391,7 +422,8 @@ def evaluate(
         dataset,
         batch_size=32,
         shuffle=False,
-        num_workers=0,
+        num_workers=num_workers,
+        persistent_workers=num_workers > 0,
     )
     model.to(selected_device)
     model.eval()
@@ -445,7 +477,7 @@ def evaluate(
             for name in classes
         },
         n_samples=len(true_labels),
-        model_version=MODEL_VERSION,
+        model_version=str(getattr(model, "model_version", MODEL_VERSION)),
         timestamp=datetime.now(timezone.utc),
         classes=list(classes),
     )

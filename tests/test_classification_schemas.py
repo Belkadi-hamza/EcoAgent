@@ -30,6 +30,8 @@ def _result(
         needs_review=top_confidence < threshold if needs_review is None else needs_review,
         review_threshold=threshold,
         model_version="untrained-skeleton",
+        trained_classes=["glass", "paper", "cardboard", "plastic", "metal", "trash", "unknown"],
+        missing_classes=["organic"],
         dataset_provenance="taco_v1",
         is_synthetic=False,
     )
@@ -108,6 +110,8 @@ def test_reject_empty_predictions():
             needs_review=True,
             review_threshold=0.7,
             model_version="untrained-skeleton",
+            trained_classes=["glass", "paper", "cardboard", "plastic", "metal", "trash", "unknown"],
+            missing_classes=["organic"],
             dataset_provenance="taco_v1",
             is_synthetic=False,
         )

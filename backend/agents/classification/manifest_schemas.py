@@ -32,7 +32,7 @@ class CropManifest(BaseModel):
     entries: list[CropEntry]
     n_total: int = Field(ge=0)
     n_per_category: dict[str, int]
-    dataset_provenance: Literal["taco_v1"] = "taco_v1"
+    dataset_provenance: Literal["taco_v1", "trashnet_v1"] = "taco_v1"
     generated_at: datetime
     seed: int = 42
     n_skipped_small: int = Field(default=0, ge=0)
