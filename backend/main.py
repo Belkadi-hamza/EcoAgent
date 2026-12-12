@@ -6,6 +6,7 @@ from backend.api.classification import (
     load_classification_runtime,
     router as classification_router,
 )
+from backend.api.circularity import router as circularity_router
 from backend.api.forecast import load_forecast_runtime
 from backend.api.forecast import router as forecast_router
 from backend.api.forecast import v1_router as forecast_v1_router
@@ -30,6 +31,7 @@ app.include_router(forecast_router)
 app.include_router(forecast_v1_router)
 app.include_router(routing_router)
 app.include_router(classification_router)
+app.include_router(circularity_router)
 
 
 @app.get("/health", tags=["system"])
