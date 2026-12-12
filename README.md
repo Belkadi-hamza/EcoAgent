@@ -247,6 +247,28 @@ Consultez `/v1/circularity/health` pour l'état et les seuils actifs, ou
 `ECOAGENT_RECOVERY_WARN_THRESHOLD` permettent de configurer les avertissements.
 Voir [docs/CIRCULARITY_DESIGN.md](docs/CIRCULARITY_DESIGN.md).
 
+## Orchestrateur — Phase 6
+
+L'orchestrateur LangGraph sélectionne les agents et présente leurs résultats;
+il ne calcule pas de métriques. Le runtime utilise OpenAI `gpt-4o-mini`.
+Configurez `OPENAI_API_KEY` dans `.env`; sans clé, l'application démarre mais
+`GET /v1/orchestrate/health` retourne `unavailable`. Les tests utilisent un
+LLM déterministe mocké et n'effectuent aucun appel réseau au fournisseur.
+
+Exemple de demande (les arguments quantitatifs doivent être explicitement
+fournis; sinon l'orchestrateur demande une clarification) :
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/orchestrate/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message":"Prévois refuse pour Bronx_1 sur horizon 3 mois."}'
+```
+
+Le chat accepte également `conversation_id`, `history` (messages user/assistant)
+et un `image_base64` optionnel pour la classification. Aucun historique n'est
+persisté côté serveur; `/v1/orchestrate/clear` renvoie un marqueur de réinitialisation.
+Voir [docs/ORCHESTRATION.md](docs/ORCHESTRATION.md) pour le contrat et les limites.
+
 ## Tests
 
 ```bash
