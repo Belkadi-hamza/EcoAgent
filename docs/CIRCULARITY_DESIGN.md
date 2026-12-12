@@ -109,15 +109,63 @@ ou les métriques calculées.
 Il n'y a pas de modèle appris ni de métrique de performance revendiquée.
 Chaque taux est directement recalculable depuis les tonnages fournis; la
 traçabilité des unités, du périmètre et des flux omis relève de l'appelant.
-L'API pourra exposer `POST /v1/circularity/evaluate`.
+
+## API contract
+
+Le routeur `backend/api/circularity.py` expose :
+
+- `POST /v1/circularity/evaluate` — `CircularityInput` en entrée et
+  `CircularityReport` en sortie.
+- `GET /v1/circularity/health` — statut `ready`, version du schéma et seuils.
+- `GET /v1/circularity/thresholds` — valeurs actives pour recycling, landfill
+  et recovery.
+
+Exemple :
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/circularity/evaluate \
+  -H "Content-Type: application/json" \
+  -H "X-Request-ID: demo-circularity-001" \
+  -d '{"period":"2024-01","flows_kg":{"recycled":1000,"composted":500,"incinerated_with_energy":0,"incinerated_without_energy":500,"landfilled":7000,"disposed":500,"unknown":500}}'
+```
+
+Réponse (abrégée) :
+
+```json
+{
+  "metrics": {
+    "recycling_rate": 0.1,
+    "recovery_rate": 0.15,
+    "landfill_rate": 0.7,
+    "diversion_rate": 0.3,
+    "total_kg": 10000.0,
+    "period": "2024-01"
+  },
+  "weak_points": [
+    "Low recycling rate",
+    "High landfill dependency",
+    "Poor recovery"
+  ],
+  "recommendations": [
+    "Audit recyclable materials in the reported waste stream and improve source separation and collection access.",
+    "Identify feasible reuse, recycling, composting, or energy-recovery routes before landfilling.",
+    "Assess separate collection and locally permitted recovery capacity for recyclable and compostable materials."
+  ],
+  "data_quality": "complete",
+  "is_synthetic": false,
+  "schema_version": "1.0"
+}
+```
+
+Les entrées invalides (période, flux requis, masse négative ou total nul)
+retournent `422`. Une erreur interne inattendue retourne `500`; les calculs
+valides retournent `200`. L'endpoint synchrone ne charge aucun état ni dataset.
 
 ## TODO
 
 1. Revoir la sémantique métier des destinations et valider les formules avec
    des spécialistes locaux avant une intégration opérationnelle.
-2. Ajouter le routeur FastAPI et son contrat versionné après stabilisation des
-   schémas.
-3. **v2 — intégration DSNY réelle :** documenter le périmètre de la source et
+2. **v2 — intégration DSNY réelle :** documenter le périmètre de la source et
    vérifier la correspondance des destinations avant tout calcul.
-4. Ajouter des exemples d'usage réels seulement lorsque l'utilisateur fournit
+3. Ajouter des exemples d'usage réels seulement lorsque l'utilisateur fournit
    des tonnages traçables.

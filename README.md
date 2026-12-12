@@ -196,6 +196,57 @@ jamais un critère de sélection; son résultat est rapporté après la décisio
 Le score TrashNet n'est pas garanti et les droits des images doivent être
 vérifiés individuellement.
 
+## Agent 4 — Circularity
+
+L'Agent 4 calcule des indicateurs transparents à partir des tonnages fournis
+par le client. Aucune source de données ni valeur synthétique n'est intégrée.
+Les masses sont en kg; une clé omise signifie que le flux n'est pas déclaré.
+`recycled` et `landfilled` sont obligatoires et le total doit être positif.
+
+Exemple de requête :
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/circularity/evaluate \
+  -H "Content-Type: application/json" \
+  -d '{"period":"2024-01","flows_kg":{"recycled":3000,"composted":1000,"landfilled":5000,"incinerated_with_energy":1000}}'
+```
+
+Les quatre taux se recouvrent et ne somment pas à 1. Pour illustrer les
+avertissements, une entrée complète avec recyclage faible et enfouissement
+élevé peut retourner :
+
+```json
+{
+  "metrics": {
+    "recycling_rate": 0.1,
+    "recovery_rate": 0.15,
+    "landfill_rate": 0.7,
+    "diversion_rate": 0.3,
+    "total_kg": 10000.0,
+    "period": "2024-01"
+  },
+  "weak_points": [
+    "Low recycling rate",
+    "High landfill dependency",
+    "Poor recovery"
+  ],
+  "recommendations": [
+    "Audit recyclable materials in the reported waste stream and improve source separation and collection access.",
+    "Identify feasible reuse, recycling, composting, or energy-recovery routes before landfilling.",
+    "Assess separate collection and locally permitted recovery capacity for recyclable and compostable materials."
+  ],
+  "data_quality": "complete",
+  "is_synthetic": false,
+  "schema_version": "1.0"
+}
+```
+
+Consultez `/v1/circularity/health` pour l'état et les seuils actifs, ou
+`/v1/circularity/thresholds` pour les seuils seuls. Les variables
+`ECOAGENT_RECYCLING_WARN_THRESHOLD`, `ECOAGENT_LANDFILL_WARN_THRESHOLD` et
+`ECOAGENT_RECOVERY_WARN_THRESHOLD` permettent de configurer les avertissements.
+Voir [docs/CIRCULARITY_DESIGN.md](docs/CIRCULARITY_DESIGN.md).
+
 ## Tests
 
 ```bash
