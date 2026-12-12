@@ -1,4 +1,5 @@
 .venv/
+.venv311/
 __pycache__/
 .pytest_cache/
 .env
@@ -7,6 +8,7 @@ __pycache__/
 .streamlit/secrets.toml
 data/raw/*
 !data/raw/.gitkeep
+data/external/
 data/processed/*
 !data/processed/.gitkeep
 models/*
