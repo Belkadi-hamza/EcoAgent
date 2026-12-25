@@ -9,7 +9,6 @@ from openai import AsyncOpenAI
 
 from backend.core.config import settings
 
-MAX_COMPLETION_TOKENS_PER_CALL = 400
 MAX_LLM_CALLS_PER_REQUEST = 2
 
 
@@ -17,10 +16,35 @@ MAX_LLM_CALLS_PER_REQUEST = 2
 class LLMResult:
     content: str
     tokens_used: int
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+    model: str | None = None
 
 
 class LLMClient(Protocol):
-    async def complete(self, system_prompt: str, user_prompt: str) -> LLMResult: ...
+    async def complete(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_completion_tokens: int,
+    ) -> LLMResult: ...
+
+
+def estimate_prompt_cost_upper_bound(
+    system_prompt: str,
+    user_prompt: str,
+    max_completion_tokens: int,
+) -> float:
+    """Conservatively estimate one call using UTF-8 bytes as an input-token ceiling."""
+    prompt_token_ceiling = len(system_prompt.encode("utf-8")) + len(
+        user_prompt.encode("utf-8")
+    ) + 64
+    return (
+        prompt_token_ceiling * settings.openai_input_cost_per_million_tokens
+        + max_completion_tokens * settings.openai_output_cost_per_million_tokens
+    ) / 1_000_000
 
 
 class OpenAIChatClient:
@@ -37,7 +61,20 @@ class OpenAIChatClient:
             max_retries=0,
         )
 
-    async def complete(self, system_prompt: str, user_prompt: str) -> LLMResult:
+    async def complete(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_completion_tokens: int,
+    ) -> LLMResult:
+        if not 1 <= max_completion_tokens <= settings.openai_max_tokens_per_request:
+            raise ValueError("Completion token allowance is outside the configured request budget.")
+        projected_cost = estimate_prompt_cost_upper_bound(
+            system_prompt, user_prompt, max_completion_tokens
+        )
+        if projected_cost > settings.max_cost_per_request:
+            raise RuntimeError("The estimated LLM call cost exceeds MAX_COST_PER_REQUEST.")
         response = await self._client.chat.completions.create(
             model=settings.openai_model,
             messages=[
@@ -45,15 +82,27 @@ class OpenAIChatClient:
                 {"role": "user", "content": user_prompt},
             ],
             temperature=0,
-            max_tokens=MAX_COMPLETION_TOKENS_PER_CALL,
+            max_tokens=max_completion_tokens,
         )
         content = response.choices[0].message.content
         if content is None:
             raise RuntimeError("LLM returned an empty completion.")
         usage = response.usage
+        prompt_tokens = usage.prompt_tokens if usage else 0
+        completion_tokens = usage.completion_tokens if usage else 0
+        estimated_cost_usd = (
+            prompt_tokens * settings.openai_input_cost_per_million_tokens
+            + completion_tokens * settings.openai_output_cost_per_million_tokens
+        ) / 1_000_000
+        if estimated_cost_usd > settings.max_cost_per_request:
+            raise RuntimeError("The measured LLM call cost exceeds MAX_COST_PER_REQUEST.")
         return LLMResult(
             content=content,
             tokens_used=usage.total_tokens if usage else 0,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            estimated_cost_usd=estimated_cost_usd,
+            model=response.model,
         )
 
 

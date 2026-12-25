@@ -58,6 +58,7 @@ class OrchestrationChatResponse(BaseModel):
     needs_clarification: bool = False
     errors: list[dict[str, Any]] = Field(default_factory=list)
     tokens_used: int = 0
+    estimated_cost_usd: float = 0.0
 
 
 @router.post("/chat", response_model=OrchestrationChatResponse)
@@ -123,6 +124,7 @@ async def chat(
         needs_clarification=result.get("needs_clarification", False),
         errors=result.get("errors", []),
         tokens_used=result.get("tokens_used", 0),
+        estimated_cost_usd=result.get("estimated_cost_usd", 0.0),
     )
     logger.info(
         "orchestration_chat_completed",
@@ -134,6 +136,7 @@ async def chat(
             "agents_used": response.agents_used,
             "latency_ms": latency_ms,
             "tokens_used": response.tokens_used,
+            "estimated_cost_usd": response.estimated_cost_usd,
         },
     )
     return response
@@ -154,9 +157,24 @@ async def orchestration_health() -> dict[str, object]:
         and graph_ready
         and all(agent["status"] == "ready" for agent in agents)
     )
+    if not llm_is_configured():
+        reason = "OPENAI_API_KEY is missing or the configured LLM provider is unsupported."
+    elif not graph_ready:
+        reason = "The orchestration graph is unavailable."
+    else:
+        unavailable_agents = [
+            agent["name"] for agent in agents if agent["status"] != "ready"
+        ]
+        reason = (
+            f"Agent health checks unavailable: {', '.join(unavailable_agents)}."
+            if unavailable_agents
+            else None
+        )
     return {
         "status": "ready" if ready else "unavailable",
+        "reason": reason,
         "llm_provider": settings.llm_provider,
+        "model": settings.openai_model,
         "llm_configured": llm_is_configured(),
         "graph_compiled": graph_ready,
         "agents": agents,

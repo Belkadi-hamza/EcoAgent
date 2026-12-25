@@ -30,10 +30,13 @@ from backend.agents.classification.schemas import (
 )
 from backend.agents.circularity.schemas import CircularityInput, CircularityReport
 from backend.agents.routing.schemas import RoutingRequest, RoutingResponse
+from backend.core.config import settings
 from backend.orchestration.llm import (
     LLMClient,
     LLMResult,
+    MAX_LLM_CALLS_PER_REQUEST,
     OpenAIChatClient,
+    estimate_prompt_cost_upper_bound,
 )
 from backend.orchestration.prompts import (
     INTENT_CLASSIFIER_PROMPT,
@@ -218,11 +221,14 @@ def build_graph(
             "tool_calls": [],
             "agents_used": [],
             "tokens_used": 0,
+            "completion_tokens_used": 0,
+            "estimated_cost_usd": 0.0,
             "needs_clarification": False,
         }
 
     async def analyze_intent(state: AgentState) -> AgentState:
         client = llm_client
+        result: LLMResult | None = None
         try:
             if client is None:
                 client = OpenAIChatClient()
@@ -233,9 +239,29 @@ def build_graph(
                 f"<user_message>{message[:MAX_INTENT_CONTEXT_CHARS]}</user_message>\n"
                 f"Image jointe : {'oui' if state.get('image_base64') else 'non'}"
             )
-            result = _client_result(
-                await client.complete(INTENT_CLASSIFIER_PROMPT, user_prompt)
+            call_token_limit = max(
+                1,
+                (
+                    settings.openai_max_tokens_per_request
+                    + MAX_LLM_CALLS_PER_REQUEST
+                    - 1
+                )
+                // MAX_LLM_CALLS_PER_REQUEST,
             )
+            projected_cost = estimate_prompt_cost_upper_bound(
+                INTENT_CLASSIFIER_PROMPT, user_prompt, call_token_limit
+            )
+            if projected_cost > settings.max_cost_per_request:
+                raise RuntimeError("The estimated LLM call cost exceeds MAX_COST_PER_REQUEST.")
+            result = _client_result(
+                await client.complete(
+                    INTENT_CLASSIFIER_PROMPT,
+                    user_prompt,
+                    max_completion_tokens=call_token_limit,
+                )
+            )
+            if result.estimated_cost_usd > settings.max_cost_per_request:
+                raise RuntimeError("The measured LLM call cost exceeds MAX_COST_PER_REQUEST.")
             plan = IntentPlan.model_validate_json(result.content)
             if plan.needs_clarification:
                 question = plan.clarification_question or "Pouvez-vous fournir les paramètres manquants ?"
@@ -246,6 +272,8 @@ def build_graph(
                     "clarification_question": question,
                     "final_response": question,
                     "tokens_used": result.tokens_used,
+                    "completion_tokens_used": result.completion_tokens,
+                    "estimated_cost_usd": result.estimated_cost_usd,
                 }
             if plan.intent == "chitchat":
                 if plan.calls:
@@ -285,6 +313,8 @@ def build_graph(
                     "final_response": question,
                     "errors": [{"stage": "validate_tool_arguments", "message": str(exc)}],
                     "tokens_used": result.tokens_used,
+                    "completion_tokens_used": result.completion_tokens,
+                    "estimated_cost_usd": result.estimated_cost_usd,
                 }
             return {
                 "intent": plan.intent,
@@ -293,6 +323,8 @@ def build_graph(
                     call["agent"]: call["arguments"] for call in validated_calls
                 },
                 "tokens_used": result.tokens_used,
+                "completion_tokens_used": result.completion_tokens,
+                "estimated_cost_usd": result.estimated_cost_usd,
             }
         except Exception as exc:
             logger.warning("orchestration_intent_analysis_failed", extra={"error": str(exc)})
@@ -306,6 +338,9 @@ def build_graph(
                     "Je n'ai pas pu analyser la demande. Vérifiez les paramètres "
                     "ou réessayez plus tard."
                 ),
+                "tokens_used": result.tokens_used if result else 0,
+                "completion_tokens_used": result.completion_tokens if result else 0,
+                "estimated_cost_usd": result.estimated_cost_usd if result else 0.0,
             }
 
     async def route_to_agent(state: AgentState) -> AgentState:
@@ -398,6 +433,7 @@ def build_graph(
             return {"final_response": _fallback_response(state)}
 
         client = llm_client
+        result: LLMResult | None = None
         try:
             if client is None:
                 client = OpenAIChatClient()
@@ -407,12 +443,41 @@ def build_graph(
                 ensure_ascii=False,
                 separators=(",", ":"),
             )[:MAX_RESULTS_CONTEXT_CHARS]
+            remaining_completion_tokens = (
+                settings.openai_max_tokens_per_request
+                - state.get("completion_tokens_used", 0)
+            )
+            call_token_limit = min(
+                remaining_completion_tokens,
+                max(
+                    1,
+                    (
+                        settings.openai_max_tokens_per_request
+                        + MAX_LLM_CALLS_PER_REQUEST
+                        - 1
+                    )
+                    // MAX_LLM_CALLS_PER_REQUEST,
+                ),
+            )
+            if call_token_limit < 1:
+                raise RuntimeError("The request completion-token budget is exhausted.")
+            system_prompt = f"{SYSTEM_PROMPT}\n{RESPONSE_FORMATTER_PROMPT}"
+            user_prompt = f"Résultats vérifiés des agents :\n{context}"
+            projected_cost = estimate_prompt_cost_upper_bound(
+                system_prompt, user_prompt, call_token_limit
+            )
+            if state.get("estimated_cost_usd", 0.0) + projected_cost > settings.max_cost_per_request:
+                raise RuntimeError("The estimated request cost exceeds MAX_COST_PER_REQUEST.")
             result = _client_result(
                 await client.complete(
-                    f"{SYSTEM_PROMPT}\n{RESPONSE_FORMATTER_PROMPT}",
-                    f"Résultats vérifiés des agents :\n{context}",
+                    system_prompt,
+                    user_prompt,
+                    max_completion_tokens=call_token_limit,
                 )
             )
+            total_cost = state.get("estimated_cost_usd", 0.0) + result.estimated_cost_usd
+            if total_cost > settings.max_cost_per_request:
+                raise RuntimeError("The measured request cost exceeds MAX_COST_PER_REQUEST.")
             response = result.content.strip()
             if not response or _contains_unreported_number(response, results):
                 logger.warning("orchestration_response_rejected_unreported_number")
@@ -420,6 +485,10 @@ def build_graph(
             return {
                 "final_response": response,
                 "tokens_used": state.get("tokens_used", 0) + result.tokens_used,
+                "completion_tokens_used": (
+                    state.get("completion_tokens_used", 0) + result.completion_tokens
+                ),
+                "estimated_cost_usd": total_cost,
             }
         except Exception as exc:
             logger.warning("orchestration_synthesis_failed", extra={"error": str(exc)})
@@ -429,6 +498,12 @@ def build_graph(
                     *state.get("errors", []),
                     {"stage": "synthesize_response", "message": "LLM response synthesis failed."},
                 ],
+                "tokens_used": state.get("tokens_used", 0)
+                + (result.tokens_used if result else 0),
+                "completion_tokens_used": state.get("completion_tokens_used", 0)
+                + (result.completion_tokens if result else 0),
+                "estimated_cost_usd": state.get("estimated_cost_usd", 0.0)
+                + (result.estimated_cost_usd if result else 0.0),
             }
 
     graph = StateGraph(AgentState)

@@ -25,4 +25,6 @@ class AgentState(TypedDict, total=False):
     conversation_id: str
     agents_used: list[str]
     tokens_used: int
+    completion_tokens_used: int
+    estimated_cost_usd: float
     llm_error: str | None
