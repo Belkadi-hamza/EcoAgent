@@ -156,6 +156,14 @@ The HTTP health endpoint returned `ready` with the provider and model identified
 but that check does not verify billing quota; the real call exposed the account
 credit limitation.
 
+A repeat attempt on **2026-12-25** confirmed the same account limitation. The
+forecast request reached the provider after **2.159 seconds** but returned HTTP
+429 `insufficient_quota` / `credit_balance_exhausted`; the orchestrator reported
+no tools, zero tokens, and zero estimated cost. The remaining four scenarios
+were not sent because the script fail-fast behavior stopped at the provider
+error. This repeat does not change the conclusion: **0/5 real scenarios remain
+validated** and real-versus-mock comparison is deferred.
+
 ## Cost control
 
 - `OPENAI_MAX_TOKENS_PER_REQUEST=500` caps aggregate completion tokens per chat;
