@@ -8,13 +8,16 @@
   app remains available, chat returns a structured unavailable message, and the
   orchestration health endpoint reports `unavailable`. There is no silent mock
   fallback in production.
-- **Budget guard:** at most two LLM calls per request (intent + synthesis), each
-  capped at 400 completion tokens (800 output tokens maximum). Input context
-  retains at most 8,000 characters of the current message, 12,000 characters of
-  recent history, and 20,000 characters of tool results. The HTTP request itself
-  accepts up to 20 history messages of 2,000 characters each. The initial
-  estimate in the project brief was approximately $0.15 per million tokens;
-  pricing must be rechecked against the provider before production use.
+- **Budget guard:** at most two LLM calls per request (intent + synthesis), with
+  an aggregate completion cap of 500 tokens (at most 250 per call). The default
+  `MAX_COST_PER_REQUEST` is `$0.05`. A UTF-8 byte-based upper bound is checked
+  before each call and actual provider usage is accounted after it. Input
+  context retains at most 12,000 characters of recent history and 20,000
+  characters of tool results; current messages are capped at 8,000 characters.
+  The cost estimate uses configurable rates of `$0.15` / million input tokens
+  and `$0.60` / million output tokens. These are estimates, not an invoice; set
+  `OPENAI_INPUT_COST_PER_MILLION_TOKENS` and
+  `OPENAI_OUTPUT_COST_PER_MILLION_TOKENS` to the current account rates.
 
 ## Graph
 
@@ -103,16 +106,67 @@ client can display the message and inspect `errors`.
 
 ### `GET /v1/orchestrate/health`
 
-Returns `status`, `llm_provider`, `llm_configured`, `graph_compiled`, and an
-availability record for each of the four agent health endpoints. `status` is
-`ready` only when the LLM is configured, the graph is compiled, and all agents
-are ready. Missing API key or agent unavailability is reported as
-`unavailable`; it does not prevent the main app from starting.
+Returns `status`, `reason`, `llm_provider`, `model`, `llm_configured`,
+`graph_compiled`, and an availability record for each of the four agent health
+endpoints. `status` is `ready` only when the LLM is configured, the graph is
+compiled, and all agents are ready. Missing API key or agent unavailability is
+reported as `unavailable`; it does not prevent the main app from starting. A
+ready result confirms configuration and local agent health; it does not probe
+OpenAI billing, quota, or model-call authorization.
 
 ### `POST /v1/orchestrate/clear`
 
 Returns `{"status":"cleared","conversation_id":""}`. Conversation history remains
 client-side and is never persisted by the API.
+
+## Real LLM validation
+
+The real-provider E2E script is `scripts/validate_llm_e2e.py`. It requires a
+running local API and configured OpenAI credentials, logs intent, agents,
+latency, usage tokens, and estimated cost per scenario, stops above 10,000
+tokens per conversation, and stops above `$0.50` total estimated cost.
+The routing fixture and classification image are explicitly synthetic. The
+forecast prompt distinguishes the historical June 2025 question from the
+supported one-month forecast based on the latest available data.
+
+Validation attempt on **2026-12-15**:
+
+| Scenario | Result | Latency | Tokens | Estimated cost |
+|---|---|---:|---:|---:|
+| Forecast (Brooklyn) | Provider returned HTTP 429 `insufficient_quota` before an LLM response | Not recorded | 0 reported | $0 reported |
+| Routing (20 points) | Not attempted; script stopped at the first provider error | N/A | N/A | N/A |
+| Classification | Not attempted; script stopped at the first provider error | N/A | N/A | N/A |
+| Circularity | Not attempted; script stopped at the first provider error | N/A | N/A | N/A |
+| Multi-agent | Not attempted; script stopped at the first provider error | N/A | N/A | N/A |
+
+The configured provider/model was OpenAI `gpt-4o-mini`, using OpenAI Python SDK
+`1.109.1`. The first request reported that the account had no credits remaining.
+No completion tokens or usage were returned; `$0` is the orchestrator's estimate
+for this failed request, not a provider invoice. Thus **0/5 real scenarios were
+validated** and the real-versus-mock behavior comparison remains unverified.
+The mock E2E script remains deterministic and makes no network calls. Re-run the
+real validation after restoring OpenAI credits:
+
+```bash
+./.venv311/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000
+./.venv311/bin/python -m scripts.validate_llm_e2e
+```
+
+The HTTP health endpoint returned `ready` with the provider and model identified,
+but that check does not verify billing quota; the real call exposed the account
+credit limitation.
+
+## Cost control
+
+- `OPENAI_MAX_TOKENS_PER_REQUEST=500` caps aggregate completion tokens per chat;
+  the graph divides this between at most two calls.
+- `MAX_COST_PER_REQUEST=0.05` is checked against an input-size upper bound
+  before each call and estimated from returned usage after each call.
+- The manual E2E script enforces 10,000 tokens per conversation and `$0.50`
+  aggregate estimated cost across all five scenarios.
+- Cost estimates use configurable input/output rates and should be refreshed
+  when provider pricing changes. The provider account remains the authoritative
+  source for billed cost.
 
 ## Error behavior and limitations
 
@@ -120,6 +174,8 @@ client-side and is never persisted by the API.
   successful tool in a multi-agent request can still be reported.
 - A provider outage or absent key produces a safe structured message, never a
   fabricated answer or a production mock fallback.
+- Health readiness does not guarantee OpenAI account credits, quota, or successful
+  authorization for a generation request.
 - LangGraph v1 memory/checkpoint persistence, retrieval, web search, and durable
   conversation storage are out of scope.
 - Routing distances and classification confidence retain the domain agents'

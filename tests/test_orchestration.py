@@ -3,12 +3,13 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 import httpx
 import pytest
 
 from backend.agents.routing.schemas import RoutingRequest
 from backend.orchestration.graph import build_graph
-from backend.orchestration.llm import LLMResult
+from backend.orchestration.llm import LLMResult, OpenAIChatClient
 from backend.orchestration.tools import (
     TOOL_TIMEOUTS,
     ToolError,
@@ -25,7 +26,14 @@ class MockLLM:
         self.responses = list(responses)
         self.prompts: list[str] = []
 
-    async def complete(self, system_prompt: str, user_prompt: str) -> LLMResult:
+    async def complete(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_completion_tokens: int,
+    ) -> LLMResult:
+        assert max_completion_tokens > 0
         self.prompts.append(f"{system_prompt}\n{user_prompt}")
         if not self.responses:
             raise AssertionError("Unexpected LLM call.")
@@ -400,6 +408,76 @@ def test_llm_failure_returns_structured_graceful_response() -> None:
     assert "pas pu analyser" in result["final_response"]
     assert result["errors"][0]["stage"] == "analyze_intent"
     assert result["results"] == {}
+
+
+def test_openai_client_caps_completion_and_estimates_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.core.config import settings
+    from backend.orchestration import llm
+
+    requests: list[dict] = []
+
+    class FakeCompletions:
+        async def create(self, **kwargs):
+            requests.append(kwargs)
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok":true}'))],
+                usage=SimpleNamespace(
+                    prompt_tokens=100,
+                    completion_tokens=20,
+                    total_tokens=120,
+                ),
+                model="gpt-4o-mini",
+            )
+
+    class FakeOpenAI:
+        def __init__(self, **_kwargs) -> None:
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setattr(llm, "AsyncOpenAI", FakeOpenAI)
+    monkeypatch.setattr(settings, "llm_provider", "openai")
+    monkeypatch.setattr(settings, "openai_api_key", "test-key")
+    client = OpenAIChatClient()
+    result = asyncio.run(
+        client.complete("system", "user", max_completion_tokens=250)
+    )
+
+    assert requests[0]["max_tokens"] == 250
+    assert result.tokens_used == 120
+    assert result.prompt_tokens == 100
+    assert result.completion_tokens == 20
+    assert result.model == "gpt-4o-mini"
+    assert result.estimated_cost_usd > 0
+
+
+def test_openai_client_rejects_call_above_cost_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.core.config import settings
+    from backend.orchestration import llm
+
+    calls = 0
+
+    class FakeCompletions:
+        async def create(self, **_kwargs):
+            nonlocal calls
+            calls += 1
+            raise AssertionError("Budget preflight should reject before the API call.")
+
+    class FakeOpenAI:
+        def __init__(self, **_kwargs) -> None:
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setattr(llm, "AsyncOpenAI", FakeOpenAI)
+    monkeypatch.setattr(settings, "llm_provider", "openai")
+    monkeypatch.setattr(settings, "openai_api_key", "test-key")
+    monkeypatch.setattr(settings, "max_cost_per_request", 1e-12)
+    client = OpenAIChatClient()
+
+    with pytest.raises(RuntimeError, match="estimated LLM call cost"):
+        asyncio.run(client.complete("system", "user", max_completion_tokens=250))
+    assert calls == 0
 
 
 def test_tool_timeout_has_one_network_retry() -> None:

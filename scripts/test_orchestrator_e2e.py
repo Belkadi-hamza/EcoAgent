@@ -28,7 +28,15 @@ class ScenarioLLM:
         ]
         self.tokens = 0
 
-    async def complete(self, _system_prompt: str, _user_prompt: str) -> LLMResult:
+    async def complete(
+        self,
+        _system_prompt: str,
+        _user_prompt: str,
+        *,
+        max_completion_tokens: int,
+    ) -> LLMResult:
+        if max_completion_tokens <= 0:
+            raise ValueError("Completion token allowance must be positive.")
         self.tokens += 12
         return LLMResult(self.responses.pop(0), tokens_used=12)
 

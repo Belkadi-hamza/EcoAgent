@@ -115,6 +115,9 @@ def test_health_ready(api_client: TestClient, monkeypatch: pytest.MonkeyPatch) -
     assert response.status_code == 200
     assert response.json()["status"] == "ready"
     assert len(response.json()["agents"]) == 4
+    assert response.json()["llm_provider"] == "openai"
+    assert response.json()["model"] == orchestrate.settings.openai_model
+    assert response.json()["reason"] is None
 
 
 def test_health_unavailable_without_llm_key(
@@ -136,6 +139,8 @@ def test_health_unavailable_without_llm_key(
     assert response.status_code == 200
     assert response.json()["status"] == "unavailable"
     assert response.json()["llm_configured"] is False
+    assert "OPENAI_API_KEY" in response.json()["reason"]
+    assert response.json()["model"] == orchestrate.settings.openai_model
 
 
 def test_chat_timeout_protection(api_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
