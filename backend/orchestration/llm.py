@@ -41,9 +41,19 @@ def estimate_prompt_cost_upper_bound(
     prompt_token_ceiling = len(system_prompt.encode("utf-8")) + len(
         user_prompt.encode("utf-8")
     ) + 64
+    input_rate = (
+        0.0
+        if settings.llm_provider == "groq"
+        else settings.openai_input_cost_per_million_tokens
+    )
+    output_rate = (
+        0.0
+        if settings.llm_provider == "groq"
+        else settings.openai_output_cost_per_million_tokens
+    )
     return (
-        prompt_token_ceiling * settings.openai_input_cost_per_million_tokens
-        + max_completion_tokens * settings.openai_output_cost_per_million_tokens
+        prompt_token_ceiling * input_rate
+        + max_completion_tokens * output_rate
     ) / 1_000_000
 
 
@@ -51,14 +61,26 @@ class OpenAIChatClient:
     """Runtime provider; absent configuration is reported instead of mocked silently."""
 
     def __init__(self) -> None:
-        if settings.llm_provider != "openai":
+        if settings.llm_provider not in {"openai", "groq"}:
             raise RuntimeError(f"Unsupported LLM provider: {settings.llm_provider}")
-        if not settings.openai_api_key:
-            raise RuntimeError("OPENAI_API_KEY is not configured.")
+        api_key = settings.llm_api_key or settings.openai_api_key
+        if not api_key:
+            raise RuntimeError("LLM_API_KEY or OPENAI_API_KEY is not configured.")
+        base_url = settings.llm_base_url or (
+            "https://api.openai.com/v1"
+            if settings.llm_provider == "openai"
+            else "https://api.groq.com/openai/v1"
+        )
         self._client = AsyncOpenAI(
-            api_key=settings.openai_api_key,
+            api_key=api_key,
+            base_url=base_url,
             timeout=15.0,
             max_retries=0,
+        )
+        self._model = (
+            settings.llm_model
+            or settings.openai_model
+            or ("gpt-4o-mini" if settings.llm_provider == "openai" else "llama-3.1-8b-instant")
         )
 
     async def complete(
@@ -76,7 +98,7 @@ class OpenAIChatClient:
         if projected_cost > settings.max_cost_per_request:
             raise RuntimeError("The estimated LLM call cost exceeds MAX_COST_PER_REQUEST.")
         response = await self._client.chat.completions.create(
-            model=settings.openai_model,
+            model=self._model,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -107,4 +129,7 @@ class OpenAIChatClient:
 
 
 def llm_is_configured() -> bool:
-    return settings.llm_provider == "openai" and bool(settings.openai_api_key)
+    return (
+        settings.llm_provider in {"openai", "groq"}
+        and bool(settings.llm_api_key or settings.openai_api_key)
+    )

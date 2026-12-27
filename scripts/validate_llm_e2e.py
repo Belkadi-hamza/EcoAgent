@@ -122,7 +122,7 @@ async def run_validation(base_url: str) -> list[dict[str, Any]]:
         health = health_response.json()
         if health.get("status") != "ready":
             raise RuntimeError(f"Orchestrator health is not ready: {health!r}")
-        if health.get("llm_provider") != "openai" or not health.get("model"):
+        if health.get("llm_provider") not in {"openai", "groq"} or not health.get("model"):
             raise RuntimeError("The live health response does not identify its LLM provider/model.")
 
         logger.info(

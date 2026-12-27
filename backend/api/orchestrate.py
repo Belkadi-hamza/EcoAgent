@@ -158,7 +158,7 @@ async def orchestration_health() -> dict[str, object]:
         and all(agent["status"] == "ready" for agent in agents)
     )
     if not llm_is_configured():
-        reason = "OPENAI_API_KEY is missing or the configured LLM provider is unsupported."
+        reason = "LLM_API_KEY/OPENAI_API_KEY is missing or the configured LLM provider is unsupported."
     elif not graph_ready:
         reason = "The orchestration graph is unavailable."
     else:
@@ -174,7 +174,7 @@ async def orchestration_health() -> dict[str, object]:
         "status": "ready" if ready else "unavailable",
         "reason": reason,
         "llm_provider": settings.llm_provider,
-        "model": settings.openai_model,
+        "model": settings.llm_model or settings.openai_model,
         "llm_configured": llm_is_configured(),
         "graph_compiled": graph_ready,
         "agents": agents,

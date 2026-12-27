@@ -9,6 +9,9 @@ class Settings(BaseSettings):
     api_port: int = 8000
 
     llm_provider: str = "openai"
+    llm_api_key: str | None = None
+    llm_base_url: str | None = None
+    llm_model: str | None = None
     openai_api_key: str | None = None
     openai_model: str = "gpt-4o-mini"
     openai_max_tokens_per_request: int = Field(default=500, gt=0)
